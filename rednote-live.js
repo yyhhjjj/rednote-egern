@@ -10,6 +10,7 @@ const DISCOVER = true;
 const FULLKEY = true;   // 打印第一个笔记对象的全部字段名（只打一次）
 
 // 把诊断信息 POST 到 Mac 上的接收服务（同 Wi-Fi）
+const VERSION = "v14";
 const LOG_URL = "http://172.16.10.207:8899/log";
 
 const CDN_VIDEO = "https://sns-video-bd.xhscdn.com/";
@@ -19,7 +20,7 @@ let CTX = null;
 let fullKeyDone = false;
 
 function log(s) {
-  if (DEBUG) { try { console.log("[rednote v13] " + s); } catch (e) {} }
+  if (DEBUG) { try { console.log("[rednote v14] " + s); } catch (e) {} }
 }
 
 // 上报一条诊断记录到 Mac（失败静默）
@@ -117,7 +118,9 @@ function walk(node, stat, path) {
   const ik = c.originImageKey || c.origin_image_key || node.originImageKey || node.origin_image_key;
 
   // 第一个笔记对象：打印全部字段名，方便一次性看清结构
-  if (FULLKEY && !fullKeyDone && path && /note_list|noteList|note$|items/.test(path)) {
+  const normKeys = Object.keys(node).map(norm);
+  const isNoteLike = normKeys.some(k => /^(mediasaveconfig|imagelist|notelist|noteid|videolist|livephoto)$/.test(k));
+  if (FULLKEY && isNoteLike && !fullKeyDone) {
     fullKeyDone = true;
     log(`FULLKEY ${path} => [${Object.keys(node).join(",")}]`);
     report({ type: "fullkey", path, keys: Object.keys(node) });
@@ -197,6 +200,16 @@ export default async function (ctx) {
   const url = (ctx.request && ctx.request.url) || "";
   const hp = url.split("?")[0];
 
+  // 版本变了就重置去重表，保证每次升级都能重新看到完整接口清单
+  try {
+    if (CTX.storage.get("ver") !== VERSION) {
+      CTX.storage.set("ver", VERSION);
+      CTX.storage.delete("seen");
+      CTX.storage.delete("rptN");
+      CTX.storage.delete("mscDone");
+    }
+  } catch (e) {}
+
   const ct = (ctx.response.headers && (ctx.response.headers["content-type"] || ctx.response.headers["Content-Type"])) || "";
 
   if (markSeen(hp)) {
@@ -232,7 +245,7 @@ export default async function (ctx) {
   try { walk(data, stat, ""); } catch (e) { log("walk err " + e.message); return { body: data }; }
 
   const hit = stat.video + stat.image + stat.flag + stat.save + stat.url;
-  if (hit || /feed|note|detail/i.test(hp)) {
+  {
     log(`OUT ${hit ? "改写" : "透传"} v=${stat.video} i=${stat.image} f=${stat.flag} s=${stat.save} u=${stat.url} :: ${hp.slice(0, 80)}`);
     report({ type: "out", hit, v: stat.video, i: stat.image, f: stat.flag, s: stat.save, u: stat.url, url: hp });
   }

@@ -1,6 +1,7 @@
 // rednote-live.js — Egern 原生脚本（Response 类型）
 // 文档依据：https://egernapp.com/docs/javascript-api
 //
+// v5 关键改动：改写后清掉 content-encoding / content-length，否则客户端按旧 gzip 长度解码失败 → 图片全白
 // v4 关键改动：不再依赖 ctx.response.json()，改用 arrayBuffer 一次性读全量，
 //              任何分支都把原始字节还回去 —— 彻底避免「body 被消费后响应变空导致图片全白」。
 //
@@ -19,7 +20,20 @@ const CDN_IMG = "https://sns-img-bd.xhscdn.com/";
 const dec = new TextDecoder("utf-8");
 const enc = new TextEncoder();
 
-function log(s) { if (DEBUG) { try { console.log("[rednote v4] " + s); } catch (e) {} } }
+
+// 改写响应后必须把压缩相关头部清掉：
+// 否则 Egern 发的是解压后的新字节，但头部还写着 content-encoding: gzip / 旧的 content-length，
+// 客户端解码失败 → 列表空白、封面不显示。
+function normalizeHeaders(ctx) {
+  try {
+    const h = ctx.response.headers;
+    h.delete("content-encoding");
+    h.delete("content-length");
+    h.set("content-type", "application/json; charset=utf-8");
+  } catch (e) {}
+}
+
+function log(s) { if (DEBUG) { try { console.log("[rednote v5] " + s); } catch (e) {} } }
 
 // 去掉 CDN URL 上的水印派生参数，保留 host 与 path
 function cleanUrl(u) {
@@ -145,12 +159,14 @@ export default async function (ctx) {
   try { walk(data, stat); } catch (e) { log("walk err " + e.message); return { body: bytes }; }
 
   const hit = stat.video + stat.image + stat.flag + stat.save + stat.url;
-  log(`${hit ? "改写" : "透传"} v=${stat.video} i=${stat.image} f=${stat.flag} s=${stat.save} u=${stat.url} :: ${url.split("?")[0].slice(0, 80)}`);
+  log(`ce=${(ctx.response.headers && ctx.response.headers["content-encoding"]) || "none"} ${hit ? "改写" : "透传"} v=${stat.video} i=${stat.image} f=${stat.flag} s=${stat.save} u=${stat.url} :: ${url.split("?")[0].slice(0, 80)}`);
 
   if (!hit) return { body: bytes };           // 没改动就还原始字节，最安全
 
   try {
-    return { body: enc.encode(JSON.stringify(data)) };
+    const out = enc.encode(JSON.stringify(data));
+    normalizeHeaders(ctx);
+    return { status: ctx.response.status, headers: ctx.response.headers, body: out };
   } catch (e) {
     return { body: bytes };
   }

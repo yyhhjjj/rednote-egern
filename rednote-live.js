@@ -9,7 +9,7 @@
 // 之前 v16/v17 走的是「把 URL 的 ?imageView2 参数砍掉换原图」，
 // 那会让客户端去拉 3MB 原始 JPEG，慢且不是官方口径。v18 默认关闭。
 
-const VERSION = "v31";
+const VERSION = "v32";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 const STRIP_URLS = true;    // 实测：砍掉 xhscdn URL 的 query/! 后缀 = 无水印原图（普通图已验证有效）
@@ -269,18 +269,29 @@ export default async function (ctx) {
   // ---- 文本级替换：不依赖 JSON 层级，直接翻开关 ----
   let flipped = 0;
   {
+    // 值可能是 true/false，也可能是字符串 "true"/"false"，统一按原类型翻
+    const flipVal = (text, key, fromVal, toVal) => {
+      let n = 0;
+      const re = new RegExp('"' + key + '"\\s*:\\s*(\\[^"]*\\)?(\\w+)', "g");
+      text = text.replace(re, (m, bs, val) => {
+        if (val.toLowerCase() !== fromVal) return m;
+        n++;
+        const quote = bs && bs.includes("\\") ? '\\"' : '"';
+        return quote + key + quote + ":" + (/^[\"']/.test(val) ? '"' + toVal + '"' : toVal);
+      });
+      return [text, n];
+    };
     const rules = [
-      // 普通 JSON 引号
-      [/"disable_watermark"\s*:\s*false/g, '"disable_watermark":true'],
-      [/"disable_save"\s*:\s*true/g, '"disable_save":false'],
-      [/"disable_weibo_cover"\s*:\s*true/g, '"disable_weibo_cover":false'],
-      [/"watermark"\s*:\s*true/g, '"watermark":false'],
-      [/"has_watermark"\s*:\s*true/g, '"has_watermark":false'],
-      // 被转义成字符串的 JSON：\\"disable_watermark\\":false
-      [/\\"disable_watermark\\"\s*:\s*false/g, '\\"disable_watermark\\":true'],
-      [/\\"disable_save\\"\s*:\s*true/g, '\\"disable_save\\":false'],
-      [/\\"watermark\\"\s*:\s*true/g, '\\"watermark\\":false'],
+      ["disable_watermark", "false", "true"],
+      ["disable_save", "true", "false"],
+      ["disable_weibo_cover", "true", "false"],
+      ["watermark", "true", "false"],
+      ["has_watermark", "true", "false"],
     ];
+    for (const [k, from, to] of rules) {
+      const [t2, n] = flipVal(text, k, from, to);
+      text = t2; flipped += n;
+    }
     for (const [re, rep] of rules) {
       const m = text.match(re);
       if (m) { flipped += m.length; text = text.replace(re, rep); }

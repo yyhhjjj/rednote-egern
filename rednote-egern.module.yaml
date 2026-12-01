@@ -18,7 +18,7 @@ homepage: "https://github.com/yyhhjjj/rednote-egern"
 icon: "sparkles"
 
 compat_arguments:
-  BASE: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main"
+  BASE: "http://172.16.10.207:8899"
   VERSION: "42"
 
 # ---------- 广告域名直接拒 ----------

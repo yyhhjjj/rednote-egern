@@ -9,7 +9,7 @@
 // 之前 v16/v17 走的是「把 URL 的 ?imageView2 参数砍掉换原图」，
 // 那会让客户端去拉 3MB 原始 JPEG，慢且不是官方口径。v18 默认关闭。
 
-const VERSION = "v30";
+const VERSION = "v31";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 const STRIP_URLS = true;    // 实测：砍掉 xhscdn URL 的 query/! 后缀 = 无水印原图（普通图已验证有效）
@@ -179,6 +179,20 @@ function clean(node, depth, stat, path) {
     }
   } catch (e) {}
 
+  // 兜底：笔记对象没有 media_save_config 就补一个（detailfeed/preload 就没有）
+  {
+    const looksNote = nkn.includes("imageslist") || nkn.includes("imagelist") || nkn.includes("noteattributes");
+    if (looksNote) {
+      if (!isObj(node.media_save_config)) {
+        node.media_save_config = { disable_save: false, disable_watermark: true, disable_weibo_cover: false };
+        stat.save++;
+      } else {
+        if (node.media_save_config.disable_save !== false) { node.media_save_config.disable_save = false; stat.save++; }
+        if (node.media_save_config.disable_watermark !== true) { node.media_save_config.disable_watermark = true; stat.save++; }
+      }
+    }
+  }
+
   const before = JSON.stringify(node.media_save_config || null);
   enableSaving(node);
   if (before !== JSON.stringify(node.media_save_config || null)) stat.save++;
@@ -207,7 +221,10 @@ export default async function (ctx) {
   const hp = url.split("?")[0];
   const ct = (ctx.response.headers && (ctx.response.headers["content-type"] || ctx.response.headers["Content-Type"])) || "";
 
-  if (!/json|text/i.test(ct)) return;
+  if (!/json|text/i.test(ct)) {
+    if (/\/note\//.test(hp)) report({ type: "req", url: hp, ct: ct.slice(0, 40), skipped: "ct" });
+    return;
+  }
 
   let text;
   try {

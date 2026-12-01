@@ -9,7 +9,7 @@
 // 之前 v16/v17 走的是「把 URL 的 ?imageView2 参数砍掉换原图」，
 // 那会让客户端去拉 3MB 原始 JPEG，慢且不是官方口径。v18 默认关闭。
 
-const VERSION = "v20";
+const VERSION = "v21";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 const STRIP_URLS = true;    // 实测：砍掉 xhscdn URL 的 query/! 后缀 = 无水印原图（普通图已验证有效）
@@ -82,14 +82,30 @@ function enableSaving(node) {
 }
 
 // ---------- 可选：把 CDN URL 砍成原图 ----------
+// 视频节点判定：这些键出现说明该对象装的是视频流，URL 的 query 不能砍
+const VIDEO_KEYS = /^(video|videoinfo|videoinfov2|media|stream|livephoto|livephotoinfo|videourl|masterurl|backupurl)$/;
+
 function stripUrls(node, stat, depth) {
   if (!isObj(node) || depth > 8) return;
   if (Array.isArray(node)) { for (const v of node) stripUrls(v, stat, depth); return; }
-  for (const k of Object.keys(node)) {
+
+  const keys = Object.keys(node);
+  const isVideoNode = keys.some(k => VIDEO_KEYS.test(k.toLowerCase().replace(/[_-]/g, "")));
+
+  for (const k of keys) {
     const v = node[k];
-    if (typeof v === "string" && /^https?:\/\/[^/]*xhscdn\.com\//.test(v) && (v.includes("?") || v.includes("!"))) {
-      const clean = v.split("?")[0].split("#")[0].split("!")[0];
-      if (clean && clean !== v) { node[k] = clean; stat.url++; }
+    if (typeof v === "string" && /^https?:\/\/[^/]*xhscdn\.com\//.test(v)) {
+      let clean = v;
+      if (isVideoNode || /master|backup|\.mp4|\/stream\//i.test(v)) {
+        // 视频：只砍 ! 后面的水印派生后缀，query（sign/t）必须保留，否则播不动
+        clean = v.split("!")[0];
+        if (clean !== v) stat.url++;
+      } else {
+        // 图片：query 和 ! 一起砍，取 CDN 原始文件
+        clean = v.split("?")[0].split("#")[0].split("!")[0];
+        if (clean !== v) stat.url++;
+      }
+      if (clean !== v) node[k] = clean;
     } else if (isObj(v)) {
       stripUrls(v, stat, depth + 1);
     }

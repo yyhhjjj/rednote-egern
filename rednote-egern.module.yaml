@@ -6,7 +6,7 @@
 #
 # profile 引用：
 #   modules:
-#     - url: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main/rednote-egern.module.yaml?v=20"
+#     - url: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main/rednote-egern.module.yaml?v=21"
 #       enabled: true
 #       update_interval: 600
 # ============================================================
@@ -19,7 +19,7 @@ icon: "sparkles"
 
 compat_arguments:
   BASE: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main"
-  VERSION: "20"
+  VERSION: "21"
 
 # ---------- 广告域名直接拒 ----------
 rules:

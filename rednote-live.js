@@ -9,7 +9,7 @@
 // 之前 v16/v17 走的是「把 URL 的 ?imageView2 参数砍掉换原图」，
 // 那会让客户端去拉 3MB 原始 JPEG，慢且不是官方口径。v18 默认关闭。
 
-const VERSION = "v22";
+const VERSION = "v23";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 const STRIP_URLS = true;    // 实测：砍掉 xhscdn URL 的 query/! 后缀 = 无水印原图（普通图已验证有效）
@@ -17,6 +17,8 @@ const STRIP_URLS = true;    // 实测：砍掉 xhscdn URL 的 query/! 后缀 = �
 let CTX = null;
 let rptN = 0;
 let booted = false;
+const reportedContainers = new Set();
+function snapshotKeys(o) { try { return JSON.stringify(o).slice(0, 500); } catch (e) { return ""; } }
 
 function log(s) {
   if (DEBUG) { try { console.log("[rednote " + VERSION + "] " + s); } catch (e) {} }
@@ -128,11 +130,28 @@ function reportVideo(node) {
   report({ type: "vid", keys: keys.slice(0, 14), urls: sample });
 }
 
-function clean(node, depth, stat) {
+function clean(node, depth, stat, path) {
   if (!isObj(node) || depth > 8) return;
-  if (Array.isArray(node)) { for (const it of node) clean(it, depth, stat); return; }
+  if (Array.isArray(node)) { for (const it of node) clean(it, depth, stat, path); return; }
 
   const nk = Object.keys(node);
+  const nkn = nk.map(k => k.toLowerCase().replace(/[_-]/g, ""));
+  if (!reportedContainers.has("attrs") && nkn.includes("noteattributes")) {
+    reportedContainers.add("attrs");
+    report({ type: "attrs", keys: Object.keys(node.note_attributes || {}) });
+  }
+  if (!reportedContainers.has("vinfo") && nkn.includes("videoinfov2")) {
+    reportedContainers.add("vinfo");
+    const vi = node.video_info_v2 || node.video_info || {};
+    report({ type: "vinfo", keys: Object.keys(vi), media: vi.media ? Object.keys(vi.media) : null });
+  }
+  const saveKeys = nk.filter(k => /save|download|watermark/i.test(k));
+  if (saveKeys.length && !reportedContainers.has("savekeys" + saveKeys.join())) {
+    reportedContainers.add("savekeys" + saveKeys.join());
+    const snap = {};
+    for (const k of saveKeys.slice(0, 6)) snap[k] = JSON.stringify(node[k]).slice(0, 160);
+    report({ type: "savekeys", path: path, keys: snapshotKeys(snap) });
+  }
   if (nk.some(k => /^(video|video_info|video_info_v2|media|stream|live_photo|livephoto)$/i.test(k))) {
     reportVideo(node);
   }
@@ -142,7 +161,7 @@ function clean(node, depth, stat) {
   if (before !== JSON.stringify(node.media_save_config || null)) stat.save++;
 
   for (const k of Object.keys(node)) {
-    if (isObj(node[k])) clean(node[k], depth + 1, stat);
+    if (isObj(node[k])) clean(node[k], depth + 1, stat, path + "." + k);
   }
 }
 
@@ -178,7 +197,7 @@ export default async function (ctx) {
 
   const stat = { save: 0, url: 0 };
   try {
-    clean(data, 0, stat);
+    clean(data, 0, stat, "");
     if (STRIP_URLS) stripUrls(data, stat, 0);
   } catch (e) {
     log("err " + e.message);

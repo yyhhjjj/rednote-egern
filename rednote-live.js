@@ -5,7 +5,7 @@
 //   实况 → live_photo_file_id → sns-video-bd 原片；否则保留 image.stream.h264[0].masterUrl
 //   另：media_save_config 的 disable_watermark/disable_save 按原字段类型翻转
 
-const VERSION = "v45";
+const VERSION = "v48";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 
@@ -32,8 +32,17 @@ const URL_KEYS = new Set([
 ]);
 
 // ===== 参考 ucmao/media-parser =====
-const IMG = (id) => `https://sns-img-qc.xhscdn.com/${id}?imageView2/2/w/1920/format/jpg`;
-const VID = (k) => /^https?:/i.test(k) ? k : `https://sns-video-bd.xhscdn.com/${k}`;
+// 保留原始 host 与 path，只把 query 规范成 1920 JPG。
+// 重建域名（sns-img-qc）在部分 id 上会 403/404，导致封面整片空白。
+// 轻量清洗：只删水印派生后缀与 watermark 参数，保留 host/path/sign/t
+// （重建 URL 会让部分 id 404/403，导致封面空白）
+function cleanImage(u) {
+  if (typeof u !== "string" || !/^https?:\/\//.test(u)) return u;
+  let out = u.replace(/\\u002F/g, "/");
+  // 保留 host + path（+ /avatar/ 这类目录），去掉 query 与 ! 派生后缀 = CDN 原始文件
+  out = out.split("?")[0].split("#")[0].split("!")[0];
+  return out;
+}
 
 function extractImageId(u) {
   if (typeof u !== "string") return null;
@@ -96,11 +105,8 @@ function rewriteUrls(node, stat, depth) {
         if (clean && clean !== v) { node[k] = clean; stat.video++; }
         continue;
       }
-      const id = extractImageId(v);
-      if (id) {
-        const clean = IMG(id);
-        if (clean !== v) { node[k] = clean; stat.image++; }
-      }
+      const clean = cleanImage(v);
+      if (clean !== v) { node[k] = clean; stat.image++; }
     } else if (isObj(v)) {
       rewriteUrls(v, stat, depth + 1);
     }

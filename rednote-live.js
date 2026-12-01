@@ -9,7 +9,7 @@
 // 之前 v16/v17 走的是「把 URL 的 ?imageView2 参数砍掉换原图」，
 // 那会让客户端去拉 3MB 原始 JPEG，慢且不是官方口径。v18 默认关闭。
 
-const VERSION = "v28";
+const VERSION = "v29";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 const STRIP_URLS = true;    // 实测：砍掉 xhscdn URL 的 query/! 后缀 = 无水印原图（普通图已验证有效）
@@ -204,10 +204,13 @@ export default async function (ctx) {
   }
 
   // 实况图：把 live_photo / live_photo_file_id 的完整结构抓回来
-  if (!reportedContainers.has("lpraw") && /live_photo/.test(text)) {
-    reportedContainers.add("lpraw");
-    const i = text.indexOf("live_photo");
-    report({ type: "lpraw", url: hp, snip: text.slice(Math.max(0, i - 40), i + 900) });
+  if (/live_photo_file_id/.test(text)) {
+    const key = "lp:" + hp;
+    if (!reportedContainers.has(key) && reportedContainers.size < 12) {
+      reportedContainers.add(key);
+      const i = text.indexOf("live_photo_file_id");
+      report({ type: "lpraw2", url: hp, snip: text.slice(Math.max(0, i - 80), i + 900) });
+    }
   }
 
   // 诊断：对笔记类接口上报原始文本特征，确认引号是否被转义

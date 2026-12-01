@@ -19,7 +19,7 @@ icon: "sparkles"
 
 compat_arguments:
   BASE: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main"
-  VERSION: "40"
+  VERSION: "41"
 
 # ---------- 广告域名直接拒 ----------
 rules:
@@ -76,7 +76,7 @@ scriptings:
       binary_body: false
       max_size: 10485760
       timeout: 20
-      update_interval: 3600
+      update_interval: 60
   - http_response:
       name: "评论图去水印"
       match: '^https://(?:edith|rec|www)\.(?:rnote|xiaohongshu)\.com/api/sns/v\d+/note/comment/(?:list|sub_comments)(?:\?|$)'
@@ -85,7 +85,7 @@ scriptings:
       binary_body: false
       max_size: 4194304
       timeout: 15
-      update_interval: 3600
+      update_interval: 60
 
 # ---------- MITM ----------
 mitm:

@@ -16,7 +16,7 @@ let CTX = null;
 let fullKeyDone = false;
 
 function log(s) {
-  if (DEBUG) { try { console.log("[rednote v11] " + s); } catch (e) {} }
+  if (DEBUG) { try { console.log("[rednote v12] " + s); } catch (e) {} }
 }
 
 function markSeen(hp) {
@@ -180,14 +180,23 @@ export default async function (ctx) {
   if (MODE === "observe") return;
   if (!/json|text/i.test(ct)) return;
 
-  let data;
+  // 用 text() 读一次，解析失败也把字符串原样还回去（json() 失败会丢 body）
+  let text;
   try {
-    data = await ctx.response.json();
+    text = await ctx.response.text();
   } catch (e) {
-    log(`parse fail ${hp.slice(0, 60)} :: ${e.message}`);
+    log(`read fail ${hp.slice(0, 60)} :: ${e.message}`);
     return;
   }
-  if (!data || typeof data !== "object") return { body: data };
+
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    log(`parse fail ${hp.slice(0, 60)} :: 原样返回 ${text.length}B`);
+    return { body: text };            // 不是 JSON（加密/HTML），原样透传
+  }
+  if (!data || typeof data !== "object") return { body: text };
 
   const stat = { video: 0, image: 0, flag: 0, save: 0, url: 0 };
   try { walk(data, stat, ""); } catch (e) { log("walk err " + e.message); return { body: data }; }

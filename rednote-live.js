@@ -9,7 +9,7 @@
 // 之前 v16/v17 走的是「把 URL 的 ?imageView2 参数砍掉换原图」，
 // 那会让客户端去拉 3MB 原始 JPEG，慢且不是官方口径。v18 默认关闭。
 
-const VERSION = "v41";
+const VERSION = "v42";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 const STRIP_URLS = true;    // 实测：砍掉 xhscdn URL 的 query/! 后缀 = 无水印原图（普通图已验证有效）
@@ -258,9 +258,9 @@ export default async function (ctx) {
   const ct = (ctx.response.headers && (ctx.response.headers["content-type"] || ctx.response.headers["Content-Type"])) || "";
 
   // 每次进入都留痕（前 12 次），确认脚本真的被调用
-  if (reportedContainers.size < 40 && !reportedContainers.has("in:" + hp)) {
+  if (!reportedContainers.has("in:" + hp)) {
     reportedContainers.add("in:" + hp);
-    report({ type: "in", url: hp, ct: ct.slice(0, 40) });
+    report({ type: "in", v: VERSION, url: hp, ct: ct.slice(0, 40) });
   }
 
   if (!/json|text/i.test(ct)) {

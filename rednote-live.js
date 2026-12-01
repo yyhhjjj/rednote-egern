@@ -9,7 +9,7 @@
 // 之前 v16/v17 走的是「把 URL 的 ?imageView2 参数砍掉换原图」，
 // 那会让客户端去拉 3MB 原始 JPEG，慢且不是官方口径。v18 默认关闭。
 
-const VERSION = "v34";
+const VERSION = "v35";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 const STRIP_URLS = true;    // 实测：砍掉 xhscdn URL 的 query/! 后缀 = 无水印原图（普通图已验证有效）
@@ -226,12 +226,42 @@ export default async function (ctx) {
     return;
   }
 
-  let text;
+  // 一次性拿字节：先按 UTF-8 解，解不出 JSON 再试 gunzip / brotli
+  let rawBytes;
   try {
-    text = await ctx.response.text();
+    rawBytes = new Uint8Array(await ctx.response.arrayBuffer());
   } catch (e) {
     log("read fail " + e.message);
     return;
+  }
+
+  const dec = new TextDecoder("utf-8");
+  let text = dec.decode(rawBytes);
+
+  const looksJson = (t) => {
+    const s2 = (t || "").trimStart();
+    return s2.startsWith("{") || s2.startsWith("[");
+  };
+
+  if (!looksJson(text)) {
+    let fixed = null;
+    try {
+      const un = await ctx.compress.gunzip(rawBytes);
+      if (un && un.length) fixed = dec.decode(un);
+    } catch (e) {}
+    if (!fixed) {
+      try {
+        const un = await ctx.compress.unbrotli(rawBytes);
+        if (un && un.length) fixed = dec.decode(un);
+      } catch (e) {}
+    }
+    if (fixed && looksJson(fixed)) {
+      text = fixed;
+      report({ type: "decompress", url: hp, how: "gunzip/brotli", len: text.length });
+    } else {
+      report({ type: "notjson", url: hp, len: text.length, head: text.slice(0, 80) });
+      return { body: rawBytes };
+    }
   }
 
   // 原始字节里直接找「保存/水印」关键字段，绕开层级猜测
@@ -348,5 +378,5 @@ export default async function (ctx) {
     }
   }
 
-  return { body: data };
+  return { body: text };
 }

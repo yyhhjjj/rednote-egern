@@ -1,57 +1,101 @@
 # ============================================================
-# Egern 模块 · 小红书 / RedNote 去水印（含实况图 Live Photo）
-# 文档依据：https://egernapp.com/docs/configuration/modules
-#           https://egernapp.com/docs/javascript-api
+# Egern 模块 · 小红书 / RedNote 去水印 + 去广告
+# 思路参考 patrickyanxxxxx/rednote-egern 的 RedNote_Remove_Ads_Lite
+# 关键修正：去水印靠 media_save_config.disable_watermark = true，
+#          不是改图片 URL。
 #
-# profile 引用（版本号必须带，否则 Egern 用缓存）：
+# profile 引用：
 #   modules:
-#     - url: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main/rednote-egern.module.yaml?v=17"
+#     - url: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main/rednote-egern.module.yaml?v=18"
 #       enabled: true
 #       update_interval: 600
 # ============================================================
 
 name: "小红书去水印（含实况图）"
-description: "RedNote / 小红书去水印：普通图、视频、实况图；解锁作者关闭的下载权限。v17 详情接口直取 CDN 原图，去 query 与 ! 后缀。"
+description: "RedNote / 小红书：关水印（media_save_config.disable_watermark）、解锁下载（function_switch.image_download）、去开屏与广告域名。v18"
 author: "lead"
 homepage: "https://github.com/yyhhjjj/rednote-egern"
 icon: "sparkles"
 
 compat_arguments:
   BASE: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main"
-  VERSION: "17"
+  VERSION: "18"
 
+# ---------- 广告域名直接拒 ----------
+rules:
+  - domain:
+      match: "ads-img-al.xhscdn.com"
+      policy: REJECT
+  - domain:
+      match: "ads-img-qc.xhscdn.com"
+      policy: REJECT
+  - domain:
+      match: "ads-video-al.xhscdn.com"
+      policy: REJECT
+  - domain:
+      match: "ads-video-qc.xhscdn.com"
+      policy: REJECT
+  - domain:
+      match: "ads-img-bak.xhscdn.com"
+      policy: REJECT
+  - domain:
+      match: "t-ads.xiaohongshu.com"
+      policy: REJECT
+  - domain:
+      match: "splash-online-decision.xiaohongshu.com"
+      policy: REJECT
+  - domain_suffix:
+      match: xhscdn.com
+      policy: DIRECT
+
+# ---------- 开屏 / 水印配置直接打空 ----------
+map_locals:
+  - match: "^https://(?:edith|www)\\.(?:rnote|xiaohongshu)\\.com/api/sns/v\\d+/system_service/splash_config(?:\\?|$)"
+    status_code: 200
+    headers:
+      Content-Type: "application/json"
+    body: '{"code":0,"success":true,"msg":"成功","data":{"bidding_ads":[],"ads_groups":[],"per_day_max_show":0}}'
+  - match: "^https://(?:ci\\.)?(?:rnote|xiaohongshu)\\.com/system_config/watermark(?:\\?|$)"
+    status_code: 200
+    headers:
+      Content-Type: "image/gif"
+    body: ""
+  - match: "^https://(?:edith|www)\\.(?:rnote|xiaohongshu)\\.com/api/sns/v1/system(?:/|_)config/watermark(?:\\?|$)"
+    status_code: 200
+    headers:
+      Content-Type: "image/gif"
+    body: ""
+
+# ---------- 脚本：关水印 + 解锁保存 ----------
 scriptings:
   - http_response:
-      name: "RedNote 去水印"
-      match: '^https?://([a-z0-9-]+\.)*(xiaohongshu\.com|rnote\.com)/.*'
+      name: "笔记去水印与解锁保存"
+      match: '^https://(?:edith|rec|www)\.(?:rnote|xiaohongshu)\.com/api/sns/v\d+/note/(?:detailfeed(?:/preload)?|feed|imagefeed)(?:\?|$)'
       script_url: "{{{BASE}}}/rednote-live.js?v={{{VERSION}}}"
       body_required: true
       binary_body: false
       max_size: 10485760
       timeout: 20
       update_interval: 3600
+  - http_response:
+      name: "评论图去水印"
+      match: '^https://(?:edith|rec|www)\.(?:rnote|xiaohongshu)\.com/api/sns/v\d+/note/comment/(?:list|sub_comments)(?:\?|$)'
+      script_url: "{{{BASE}}}/rednote-live.js?v={{{VERSION}}}"
+      body_required: true
+      binary_body: false
+      max_size: 4194304
+      timeout: 15
+      update_interval: 3600
 
-# MITM 只解小红书主域。xhscdn.com（图片/视频 CDN）不解密，
-# 否则解密链路一旦出问题，封面缩略图直接不显示。
+# ---------- MITM ----------
 mitm:
   hostnames:
-    - "*.xiaohongshu.com"
-    - "*.rnote.com"
-
-http_captures:
-  - "*.xiaohongshu.com"
-  - "*.rnote.com"
-
-rules:
-  - domain_suffix:
-      match: xhscdn.com
-      policy: DIRECT
-  - domain_suffix:
-      match: xhslive.com
-      policy: DIRECT
-  - domain_suffix:
-      match: xhsstatic.com
-      policy: DIRECT
-  - domain_suffix:
-      match: xhslink.com
-      policy: DIRECT
+    includes:
+      - "edith.xiaohongshu.com"
+      - "rec.xiaohongshu.com"
+      - "www.xiaohongshu.com"
+      - "ci.xiaohongshu.com"
+      - "pages.xiaohongshu.com"
+      - "edith.rnote.com"
+      - "rec.rnote.com"
+      - "www.rnote.com"

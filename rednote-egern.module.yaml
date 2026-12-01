@@ -1,0 +1,62 @@
+# ============================================================
+# Egern 模块 · 小红书 / RedNote 去水印（含实况图 Live Photo）
+# 文档依据：https://egernapp.com/docs/configuration/modules
+#           https://egernapp.com/docs/javascript-api
+#
+# 用法：在 profile 里引用本文件的远程地址
+#   modules:
+#     - url: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main/rednote-egern.module.yaml"
+#       enabled: true
+#
+# 已填好：yyhhjjj
+# ============================================================
+
+name: "小红书去水印（含实况图）"
+description: "RedNote / 小红书去水印：普通图、视频、实况图，并恢复保存权限。修复实况图保存后仍带水印的问题。"
+author: "lead"
+homepage: "https://github.com/yyhhjjj/rednote-egern"
+icon: "sparkles"
+
+# 脚本地址前缀：换一个地方就行，脚本 URL 会自动拼接
+compat_arguments:
+  BASE: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main"
+
+# ---------- 脚本 ----------
+scriptings:
+  - http_response:
+      name: "RedNote 去水印"
+      match: '^https?://([a-z0-9-]+\.)*(xiaohongshu\.com|rnote\.com)/.*'
+      script_url: "{{{BASE}}}/rednote-live.js"
+      body_required: true          # 不设 true 读不到 body，脚本等于空跑
+      binary_body: false
+      max_size: 5242880            # 5 MB，默认 1 MB 会漏掉大详情页
+      timeout: 20
+      update_interval: 86400       # 24 小时拉一次脚本更新
+
+# ---------- MITM：只解密小红书，别用 * ----------
+mitm:
+  hostnames:
+    - "*.xiaohongshu.com"
+    - "*.xhscdn.com"
+    - "*.rnote.com"
+    - "*.xhslink.com"
+
+# ---------- 抓包记录（调试时可关掉） ----------
+http_captures:
+  - "*.xiaohongshu.com"
+  - "*.rnote.com"
+
+# ---------- 分流：图片视频 CDN 直连，避免走代理卡顿 ----------
+rules:
+  - domain_suffix:
+      match: xhscdn.com
+      policy: DIRECT
+  - domain_suffix:
+      match: xhslive.com
+      policy: DIRECT
+  - domain_suffix:
+      match: xhsstatic.com
+      policy: DIRECT
+  - domain_suffix:
+      match: xhslink.com
+      policy: DIRECT

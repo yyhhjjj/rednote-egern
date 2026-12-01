@@ -1,13 +1,15 @@
 // rednote-live.js — Egern 原生脚本（Response 类型）
 // 文档依据：https://egernapp.com/docs/javascript-api
 //
+// v8：观察模式确认 MITM 正常（ct=json / ce=none），切成改写模式。
+//     结论：返回「对象」是 Egern 唯一稳妥的写法，返回 Uint8Array 会丢 body。
 // v7：默认「观察模式」，只打日志不碰 body，用来把问题一刀切开。
 //     观察模式图片正常 → 说明 MITM 没问题，问题在改写逻辑
 //     观察模式图片也不出 → 说明 MITM 把 CDN 解密坏了，跟脚本无关
 //
 // 用法：先 MODE = "observe" 跑一轮，确认图片正常后改成 "rewrite"
 
-const MODE = "observe";   // "observe" | "rewrite"
+const MODE = "rewrite";   // "observe" | "rewrite"
 const DEBUG = true;
 
 const CDN_VIDEO = "https://sns-video-bd.xhscdn.com/";
@@ -16,7 +18,7 @@ const CDN_IMG = "https://sns-img-bd.xhscdn.com/";
 const dec = new TextDecoder("utf-8");
 
 function log(s) {
-  if (DEBUG) { try { console.log("[rednote v7] " + s); } catch (e) {} }
+  if (DEBUG) { try { console.log("[rednote v8] " + s); } catch (e) {} }
 }
 
 function looksWatermarked(u) {
@@ -129,16 +131,22 @@ export default async function (ctx) {
     data = await ctx.response.json();
   } catch (e) {
     log("parse fail " + e.message);
-    return;                       // 不返回 body，Egern 原样透传
+    return;                       // 极少发生：ct 声明 json 但内容不是
   }
-  if (!data || typeof data !== "object") return;
+
+  // ⚠️ 关键：json() 已消费 body，之后每个分支都必须把对象还回去
+  if (!data || typeof data !== "object") return { body: data };
 
   const stat = { video: 0, image: 0, flag: 0, save: 0, url: 0 };
-  try { walk(data, stat); } catch (e) { log("walk err " + e.message); return; }
+  try {
+    walk(data, stat);
+  } catch (e) {
+    log("walk err " + e.message);
+    return { body: data };
+  }
 
   const hit = stat.video + stat.image + stat.flag + stat.save + stat.url;
   log(`OUT ${hit ? "改写" : "透传"} v=${stat.video} i=${stat.image} f=${stat.flag} s=${stat.save} u=${stat.url}`);
 
-  if (!hit) return;
-  return { body: data };          // 传对象，Egern 自己序列化并处理编码/长度
+  return { body: data };          // 无论 hit 与否都返回对象
 }

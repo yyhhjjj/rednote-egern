@@ -5,20 +5,20 @@
 #
 # profile 引用（版本号必须带，否则 Egern 用缓存）：
 #   modules:
-#     - url: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main/rednote-egern.module.yaml?v=14"
+#     - url: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main/rednote-egern.module.yaml?v=17"
 #       enabled: true
 #       update_interval: 600
 # ============================================================
 
 name: "小红书去水印（含实况图）"
-description: "RedNote / 小红书去水印：普通图、视频、实况图；解锁作者关闭的下载权限。v7 观察模式，先验 MITM 再开改写。"
+description: "RedNote / 小红书去水印：普通图、视频、实况图；解锁作者关闭的下载权限。v17 详情接口直取 CDN 原图，去 query 与 ! 后缀。"
 author: "lead"
 homepage: "https://github.com/yyhhjjj/rednote-egern"
 icon: "sparkles"
 
 compat_arguments:
   BASE: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main"
-  VERSION: "14"
+  VERSION: "17"
 
 scriptings:
   - http_response:

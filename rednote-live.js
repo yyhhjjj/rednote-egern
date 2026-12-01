@@ -1,48 +1,50 @@
 // rednote-live.js — Egern 原生脚本（Response 类型）
-// API 依据：https://egernapp.com/docs/javascript-api
+// 文档依据：https://egernapp.com/docs/javascript-api
 //
-// v3 修复两个问题：
-//   1. 【图片加载不出来】ctx.response.json() 会消费 body 流，之前未命中改写就 return undefined，
-//      导致响应体变空 → App 拿不到数据 → 图片全白。现在无论是否改写都返回 { body }。
-//   2. 【博主关闭下载】改为「按字段名自适应解锁」，不再只认 canSave 一个名字。
+// v4 关键改动：不再依赖 ctx.response.json()，改用 arrayBuffer 一次性读全量，
+//              任何分支都把原始字节还回去 —— 彻底避免「body 被消费后响应变空导致图片全白」。
 //
-// 开关：
-//   IMAGE_MODE = "strip"  只去掉 URL 上的水印派生参数，保留原 CDN 域名（最安全，推荐）
-//              = "origin" 额外用 originImageKey 拼原始图（更干净，但个别 key 会 404）
+// v3 → v4 变更：
+//   1. 读取方式：arrayBuffer + TextDecoder，失败时原样返回 bytes
+//   2. 保存/下载：按字段名自适应解锁（canSave / allowDownload / disableSave ... 全覆盖）
+//   3. 默认 DEBUG = true，方便第一次验证，稳定后可改 false
 
-const IMAGE_MODE = "strip";
-const VIDEO_MODE = "origin";
-const DEBUG = false;
+const IMAGE_MODE = "strip";   // strip = 只清水印参数（安全）| origin = 换 originImageKey（个别会 404）
+const VIDEO_MODE = "origin";  // origin = 换成 originVideoKey 原始流（实况图去水印关键）
+const DEBUG = true;
 
 const CDN_VIDEO = "https://sns-video-bd.xhscdn.com/";
 const CDN_IMG = "https://sns-img-bd.xhscdn.com/";
 
-// 去掉 CDN URL 上的水印派生参数，保留 host 和 path
+const dec = new TextDecoder("utf-8");
+const enc = new TextEncoder();
+
+function log(s) { if (DEBUG) { try { console.log("[rednote] " + s); } catch (e) {} } }
+
+// 去掉 CDN URL 上的水印派生参数，保留 host 与 path
 function cleanUrl(u) {
   if (typeof u !== "string" || !/^https?:\/\//i.test(u)) return u;
   let out = u;
-  out = out.replace(/!(nd_[a-z0-9_]+)/gi, "");                        // !nd_dft_wgth_webp
-  out = out.replace(/([?&])(watermark|waterMark|wm)=[^&#]*/gi, "$1"); // ?watermark=1
+  out = out.replace(/!(nd_[a-z0-9_]+)/gi, "");
+  out = out.replace(/([?&])(watermark|waterMark|wm)=[^&#]*/gi, "$1");
   out = out.replace(/([?&])imageView2\/[^&#]*/gi, "");
   out = out.replace(/(x-oss-process=image\/[^,&]*),?watermark[^,&]*/gi, "$1");
   out = out.replace(/[?&]+$/, "").replace(/&&+/g, "&").replace(/\?&/, "?");
   return out;
 }
 
-// 按字段名自适应解锁「保存 / 下载」权限
+// 按字段名自适应解锁保存 / 下载
 function unlockSave(node, stat) {
   for (const k of Object.keys(node)) {
     const v = node[k];
     if (typeof v !== "boolean" && typeof v !== "number" && typeof v !== "string") continue;
 
-    // canSave / allowSave / isSaveable / canDownload / downloadable ...
     if (/^(can|allow|is)?_?(save|download)/i.test(k) || /^(saveable|downloadable)$/i.test(k)) {
       if (v === false || v === 0 || v === "0" || v === "false") {
         node[k] = typeof v === "boolean" ? true : typeof v === "number" ? 1 : "1";
         stat.save++;
       }
     }
-    // disableSave / forbidDownload / noSave / banSave ...（语义相反）
     if (/^(disable|forbid|ban|no|close)_?(save|download)/i.test(k)) {
       if (v === true || v === 1 || v === "1" || v === "true") {
         node[k] = typeof v === "boolean" ? false : typeof v === "number" ? 0 : "0";
@@ -63,7 +65,7 @@ function walk(node, stat) {
   const vk = c.originVideoKey || node.originVideoKey || node.origin_video_key;
   const ik = c.originImageKey || node.originImageKey || node.origin_image_key;
 
-  // ① 视频 / 实况图：换成 originVideoKey 原始流（实况图去水印的关键）
+  // ① 视频 / 实况图 → originVideoKey 原始流
   if (VIDEO_MODE === "origin" && vk &&
       (node.url || node.masterUrl || node.videoUrl || Array.isArray(node.backupUrls))) {
     const u = CDN_VIDEO + vk;
@@ -74,16 +76,14 @@ function walk(node, stat) {
     stat.video++;
   }
 
-  // ② 图片：默认只清参数；origin 模式才换域名
-  if (ik) {
-    if (IMAGE_MODE === "origin" && ik.includes("/")) {
-      const i = CDN_IMG + ik;
-      if ("firstFrame" in node) { node.firstFrame = i; stat.image++; }
-      if ("thumbnail" in node) { node.thumbnail = i; stat.image++; }
-    }
+  // ② 图片
+  if (IMAGE_MODE === "origin" && ik && ik.includes("/")) {
+    const i = CDN_IMG + ik;
+    if ("firstFrame" in node) { node.firstFrame = i; stat.image++; }
+    if ("thumbnail" in node) { node.thumbnail = i; stat.image++; }
   }
 
-  // ③ 水印开关归零
+  // ③ 水印开关老实
   for (const k of ["watermark", "waterMark", "hasWatermark", "watermarkType"]) {
     if (!(k in node)) continue;
     const v = node[k];
@@ -95,9 +95,8 @@ function walk(node, stat) {
 
   // ④ 保存 / 下载权限
   unlockSave(node, stat);
-  if (node.permission && typeof node.permission === "object") unlockSave(node.permission, stat);
 
-  // ⑤ URL 字段清理
+  // ⑤ URL 字段水印参数
   for (const k of ["url", "urlDefault", "urlPre", "urlTrace", "masterUrl", "videoUrl", "firstFrame", "thumbnail"]) {
     if (typeof node[k] === "string") {
       const n = cleanUrl(node[k]);
@@ -113,7 +112,7 @@ export default async function (ctx) {
 
   // 水印配置接口：直接给「关」
   if (/system_config\/watermark/i.test(url)) {
-    if (DEBUG) console.log("[rednote] watermark => off");
+    log("watermark => off");
     return {
       status: 200,
       headers: { "Content-Type": "application/json" },
@@ -121,28 +120,38 @@ export default async function (ctx) {
     };
   }
 
-  // 只处理 JSON
   const ct = (ctx.response.headers && (ctx.response.headers["content-type"] || ctx.response.headers["Content-Type"])) || "";
-  if (!/json/i.test(ct)) return;
+  if (!/json/i.test(ct)) return;              // 二进制/图片：不碰，也不消费
+
+  // 一次性读全量，任何分支都能原样还回去
+  let bytes;
+  try {
+    bytes = new Uint8Array(await ctx.response.arrayBuffer());
+  } catch (e) {
+    log("read fail " + e.message);
+    return;
+  }
+  if (!bytes.length) return { body: bytes };
 
   let data;
   try {
-    data = await ctx.response.json();   // ⚠️ body 只能消费一次
+    data = JSON.parse(dec.decode(bytes));
   } catch (e) {
-    return;                             // 解析失败：流已消费，但内容非标准 JSON，交给原样
+    return { body: bytes };                   // 非标准 JSON：原样返回
   }
-  if (!data || typeof data !== "object") {
-    return { body: data };              // ⚠️ 关键：消费了就必须还回去，否则响应变空
-  }
+  if (!data || typeof data !== "object") return { body: bytes };
 
   const stat = { video: 0, image: 0, flag: 0, save: 0, url: 0 };
-  try { walk(data, stat); } catch (e) { if (DEBUG) console.log("[rednote] walk err " + e.message); }
+  try { walk(data, stat); } catch (e) { log("walk err " + e.message); return { body: bytes }; }
 
   const hit = stat.video + stat.image + stat.flag + stat.save + stat.url;
-  if (DEBUG) {
-    console.log(`[rednote] ${hit ? "改写" : "透传"} v=${stat.video} i=${stat.image} f=${stat.flag} s=${stat.save} u=${stat.url} :: ${url.slice(0, 90)}`);
-  }
+  log(`${hit ? "改写" : "透传"} v=${stat.video} i=${stat.image} f=${stat.flag} s=${stat.save} u=${stat.url} :: ${url.split("?")[0].slice(0, 80)}`);
 
-  // ⚠️ 无论改没改，都返回 body —— 这是图片能正常加载的前提
-  return { body: data };
+  if (!hit) return { body: bytes };           // 没改动就还原始字节，最安全
+
+  try {
+    return { body: enc.encode(JSON.stringify(data)) };
+  } catch (e) {
+    return { body: bytes };
+  }
 }

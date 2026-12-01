@@ -3,37 +3,35 @@
 # 文档依据：https://egernapp.com/docs/configuration/modules
 #           https://egernapp.com/docs/javascript-api
 #
-# 用法：在 profile 里引用本文件的远程地址
+# 在 profile 里引用（带版本号，避免 Egern 缓存旧脚本）：
 #   modules:
-#     - url: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main/rednote-egern.module.yaml"
+#     - url: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main/rednote-egern.module.yaml?v=4"
 #       enabled: true
-#
-# 已填好：yyhhjjj
+#       update_interval: 3600
 # ============================================================
 
 name: "小红书去水印（含实况图）"
-description: "RedNote / 小红书去水印：普通图、视频、实况图，并恢复保存权限。修复实况图保存后仍带水印的问题。"
+description: "RedNote / 小红书去水印：普通图、视频、实况图；解锁作者关闭的下载权限。v4 修复图片不显示。"
 author: "lead"
 homepage: "https://github.com/yyhhjjj/rednote-egern"
 icon: "sparkles"
 
-# 脚本地址前缀：换一个地方就行，脚本 URL 会自动拼接
+# 脚本地址前缀 + 版本号（改脚本就改 VERSION，强制刷新缓存）
 compat_arguments:
   BASE: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main"
+  VERSION: "4"
 
-# ---------- 脚本 ----------
 scriptings:
   - http_response:
       name: "RedNote 去水印"
       match: '^https?://([a-z0-9-]+\.)*(xiaohongshu\.com|rnote\.com)/.*'
-      script_url: "{{{BASE}}}/rednote-live.js"
-      body_required: true          # 不设 true 读不到 body，脚本等于空跑
+      script_url: "{{{BASE}}}/rednote-live.js?v={{{VERSION}}}"
+      body_required: true          # 必须，否则读不到 body
       binary_body: false
-      max_size: 5242880            # 5 MB，默认 1 MB 会漏掉大详情页
+      max_size: 10485760           # 10 MB，详情页大 JSON 也不漏
       timeout: 20
-      update_interval: 86400       # 24 小时拉一次脚本更新
+      update_interval: 3600
 
-# ---------- MITM：只解密小红书，别用 * ----------
 mitm:
   hostnames:
     - "*.xiaohongshu.com"
@@ -41,12 +39,10 @@ mitm:
     - "*.rnote.com"
     - "*.xhslink.com"
 
-# ---------- 抓包记录（调试时可关掉） ----------
 http_captures:
   - "*.xiaohongshu.com"
   - "*.rnote.com"
 
-# ---------- 分流：图片视频 CDN 直连，避免走代理卡顿 ----------
 rules:
   - domain_suffix:
       match: xhscdn.com

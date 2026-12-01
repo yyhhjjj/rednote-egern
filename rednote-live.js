@@ -10,7 +10,7 @@ const DISCOVER = true;
 const FULLKEY = true;   // 打印第一个笔记对象的全部字段名（只打一次）
 
 // 把诊断信息 POST 到 Mac 上的接收服务（同 Wi-Fi）
-const VERSION = "v14";
+const VERSION = "v15";
 const LOG_URL = "http://172.16.10.207:8899/log";
 
 const CDN_VIDEO = "https://sns-video-bd.xhscdn.com/";
@@ -20,7 +20,7 @@ let CTX = null;
 let fullKeyDone = false;
 
 function log(s) {
-  if (DEBUG) { try { console.log("[rednote v14] " + s); } catch (e) {} }
+  if (DEBUG) { try { console.log("[rednote v15] " + s); } catch (e) {} }
 }
 
 // 上报一条诊断记录到 Mac（失败静默）
@@ -240,6 +240,14 @@ export default async function (ctx) {
     return { body: text };            // 不是 JSON（加密/HTML），原样透传
   }
   if (!data || typeof data !== "object") return { body: text };
+
+  // 重点接口：把 body 样本和里面的 URL 样本报上来
+  if (/homefeed|detailfeed|imagefeed|localfeed|note\/detail|feed/i.test(hp)) {
+    try {
+      const urls = (text.match(/https?:\/\/[^"'\s\\]+/g) || []).slice(0, 6);
+      report({ type: "body", url: hp, len: text.length, head: text.slice(0, 500), urls });
+    } catch (e) {}
+  }
 
   const stat = { video: 0, image: 0, flag: 0, save: 0, url: 0 };
   try { walk(data, stat, ""); } catch (e) { log("walk err " + e.message); return { body: data }; }

@@ -1,24 +1,36 @@
 // rednote-live.js — Egern 原生脚本（Response 类型）
 // 文档依据：https://egernapp.com/docs/javascript-api
 //
-// v8：观察模式确认 MITM 正常（ct=json / ce=none），切成改写模式。
-//     结论：返回「对象」是 Egern 唯一稳妥的写法，返回 Uint8Array 会丢 body。
-// v7：默认「观察模式」，只打日志不碰 body，用来把问题一刀切开。
-//     观察模式图片正常 → 说明 MITM 没问题，问题在改写逻辑
-//     观察模式图片也不出 → 说明 MITM 把 CDN 解密坏了，跟脚本无关
+// v9：加「端点侦察」——把经过脚本的每条 host+path 去重记到 ctx.storage，
+//     日志里只打一次 SEEN，避免刷屏，同时能一次看清小红书到底走了哪些接口。
+//     还会把疑似笔记对象的字段名 DUMP 出来，用来定位 note 数据在哪个响应里。
 //
-// 用法：先 MODE = "observe" 跑一轮，确认图片正常后改成 "rewrite"
+// 现状：v8 已验证 ct=json/ce=none 正常、封面正常；但 feed/detail 响应里
+//       v=i=f=s=u 全 0，说明「带 URL 的笔记 JSON」没有经过脚本，或字段名不同。
 
-const MODE = "rewrite";   // "observe" | "rewrite"
+const MODE = "rewrite";     // "observe" | "rewrite"
 const DEBUG = true;
+const DISCOVER = true;      // 端点去重记录
 
 const CDN_VIDEO = "https://sns-video-bd.xhscdn.com/";
 const CDN_IMG = "https://sns-img-bd.xhscdn.com/";
 
-const dec = new TextDecoder("utf-8");
+let CTX = null;
 
 function log(s) {
-  if (DEBUG) { try { console.log("[rednote v8] " + s); } catch (e) {} }
+  if (DEBUG) { try { console.log("[rednote v9] " + s); } catch (e) {} }
+}
+
+// 端点去重（持久化，避免日志刷屏）
+function markSeen(hp) {
+  if (!DISCOVER || !CTX) return false;
+  try {
+    const arr = CTX.storage.getJSON("seen") || [];
+    if (arr.includes(hp) || arr.length >= 80) return false;
+    arr.push(hp);
+    CTX.storage.setJSON("seen", arr);
+    return true;
+  } catch (e) { return false; }
 }
 
 function looksWatermarked(u) {
@@ -54,17 +66,20 @@ function unlockSave(node, stat) {
 }
 
 let dumped = 0;
-function walk(node, stat) {
+function walk(node, stat, path) {
   if (!node || typeof node !== "object") return;
-  if (Array.isArray(node)) { for (const v of node) walk(v, stat); return; }
+  if (Array.isArray(node)) { for (const v of node) walk(v, stat, path); return; }
 
   const c = (typeof node.consumer === "object" && node.consumer) || {};
   const vk = c.originVideoKey || node.originVideoKey;
   const ik = c.originImageKey || node.originImageKey;
 
-  if (dumped < 6 && (vk || ik)) {
+  // DUMP：疑似笔记对象（含 imageList/noteId/desc/title 任一个）
+  const keys = Object.keys(node);
+  if (dumped < 8 && keys.some(k => /^(imageList|noteId|note_id|desc|title|time|user|interactInfo)$/.test(k))) {
     dumped++;
-    log(`DUMP vk=${String(vk).slice(0, 20)} ik=${String(ik).slice(0, 20)} url=${String(node.url || "").slice(0, 90)} ff=${String(node.firstFrame || "").slice(0, 70)}`);
+    log(`DUMP${path} keys=[${keys.slice(0, 14).join(",")}] vk=${String(vk || "").slice(0, 16)} ik=${String(ik || "").slice(0, 16)}`);
+    if (node.permission) log(`DUMP${path}.permission=${JSON.stringify(node.permission).slice(0, 160)}`);
   }
 
   const curVideo = node.url || node.masterUrl || node.videoUrl || "";
@@ -102,18 +117,23 @@ function walk(node, stat) {
     }
   }
 
-  for (const k of Object.keys(node)) walk(node[k], stat);
+  for (const k of Object.keys(node)) walk(node[k], stat, path + "." + k);
 }
 
 export default async function (ctx) {
+  CTX = ctx;
   const url = (ctx.request && ctx.request.url) || "";
+  let hp = url.split("?")[0];
+
+  if (markSeen(hp)) log(`SEEN ${hp}`);
+
   const ct = (ctx.response.headers && (ctx.response.headers["content-type"] || ctx.response.headers["Content-Type"])) || "";
   const ce = (ctx.response.headers && (ctx.response.headers["content-encoding"] || ctx.response.headers["Content-Encoding"])) || "none";
 
-  log(`IN mode=${MODE} ct=${ct.slice(0, 40)} ce=${ce} :: ${url.split("?")[0].slice(0, 90)}`);
-
-  // 观察模式：一个字节都不读，纯透传
-  if (MODE === "observe") return;
+  if (MODE === "observe") {
+    log(`IN ct=${ct.slice(0, 40)} ce=${ce} :: ${hp.slice(0, 100)}`);
+    return;
+  }
 
   if (/system_config\/watermark/i.test(url)) {
     log("watermark => off");
@@ -130,23 +150,19 @@ export default async function (ctx) {
   try {
     data = await ctx.response.json();
   } catch (e) {
-    log("parse fail " + e.message);
-    return;                       // 极少发生：ct 声明 json 但内容不是
+    log(`parse fail ${hp.slice(0, 60)} :: ${e.message}`);
+    return;
   }
-
-  // ⚠️ 关键：json() 已消费 body，之后每个分支都必须把对象还回去
   if (!data || typeof data !== "object") return { body: data };
 
   const stat = { video: 0, image: 0, flag: 0, save: 0, url: 0 };
-  try {
-    walk(data, stat);
-  } catch (e) {
-    log("walk err " + e.message);
-    return { body: data };
-  }
+  try { walk(data, stat, ""); } catch (e) { log("walk err " + e.message); return { body: data }; }
 
   const hit = stat.video + stat.image + stat.flag + stat.save + stat.url;
-  log(`OUT ${hit ? "改写" : "透传"} v=${stat.video} i=${stat.image} f=${stat.flag} s=${stat.save} u=${stat.url}`);
+  // 只打有改动的，或疑似笔记接口，避免刷屏
+  if (hit || /feed|note|detail|share/i.test(hp)) {
+    log(`OUT ${hit ? "改写" : "透传"} v=${stat.video} i=${stat.image} f=${stat.flag} s=${stat.save} u=${stat.url} :: ${hp.slice(0, 90)}`);
+  }
 
-  return { body: data };          // 无论 hit 与否都返回对象
+  return { body: data };
 }

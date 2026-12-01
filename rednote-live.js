@@ -18,7 +18,7 @@ const CDN_IMG = "https://sns-img-bd.xhscdn.com/";
 let CTX = null;
 
 function log(s) {
-  if (DEBUG) { try { console.log("[rednote v9] " + s); } catch (e) {} }
+  if (DEBUG) { try { console.log("[rednote v10] " + s); } catch (e) {} }
 }
 
 // 端点去重（持久化，避免日志刷屏）
@@ -125,10 +125,14 @@ export default async function (ctx) {
   const url = (ctx.request && ctx.request.url) || "";
   let hp = url.split("?")[0];
 
-  if (markSeen(hp)) log(`SEEN ${hp}`);
-
   const ct = (ctx.response.headers && (ctx.response.headers["content-type"] || ctx.response.headers["Content-Type"])) || "";
   const ce = (ctx.response.headers && (ctx.response.headers["content-encoding"] || ctx.response.headers["Content-Encoding"])) || "none";
+
+  if (markSeen(hp)) {
+    let n = 0;
+    try { n = (CTX.storage.getJSON("seen") || []).length; } catch (e) {}
+    log(`SEEN#${n} ct=${ct.slice(0, 30) || "-"} :: ${hp}`);
+  }
 
   if (MODE === "observe") {
     log(`IN ct=${ct.slice(0, 40)} ce=${ce} :: ${hp.slice(0, 100)}`);
@@ -144,7 +148,7 @@ export default async function (ctx) {
     };
   }
 
-  if (!/json/i.test(ct)) return;
+  if (!/json|text/i.test(ct)) return;
 
   let data;
   try {
@@ -159,6 +163,14 @@ export default async function (ctx) {
   try { walk(data, stat, ""); } catch (e) { log("walk err " + e.message); return { body: data }; }
 
   const hit = stat.video + stat.image + stat.flag + stat.save + stat.url;
+  if (!hit) {
+    try {
+      const raw = JSON.stringify(data);
+      if (/"imageList"|"originVideoKey"|"noteId"|"note_id"|"watermark"/.test(raw)) {
+        log(`NOHIT note-json keys=[${Object.keys(data).slice(0, 12).join(",")}] :: ${hp.slice(0, 80)}`);
+      }
+    } catch (e) {}
+  }
   // 只打有改动的，或疑似笔记接口，避免刷屏
   if (hit || /feed|note|detail|share/i.test(hp)) {
     log(`OUT ${hit ? "改写" : "透传"} v=${stat.video} i=${stat.image} f=${stat.flag} s=${stat.save} u=${stat.url} :: ${hp.slice(0, 90)}`);

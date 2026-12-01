@@ -9,7 +9,7 @@
 // 之前 v16/v17 走的是「把 URL 的 ?imageView2 参数砍掉换原图」，
 // 那会让客户端去拉 3MB 原始 JPEG，慢且不是官方口径。v18 默认关闭。
 
-const VERSION = "v25";
+const VERSION = "v26";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 const STRIP_URLS = true;    // 实测：砍掉 xhscdn URL 的 query/! 后缀 = 无水印原图（普通图已验证有效）
@@ -201,6 +201,19 @@ export default async function (ctx) {
       const i = text.indexOf(needle);
       report({ type: "mscraw", needle, url: hp, snippet: text.slice(Math.max(0, i - 60), i + 220) });
     }
+  }
+
+  // 诊断：对笔记类接口上报原始文本特征，确认引号是否被转义
+  if (/note\/(detailfeed|imagefeed|feed)|homefeed/i.test(hp)) {
+    report({
+      type: "scan",
+      url: hp,
+      len: text.length,
+      hasMSC: text.includes("media_save_config"),
+      plainFalse: /"disable_watermark"\s*:\s*false/.test(text),
+      escFalse: text.includes('\\"disable_watermark\\"'),
+      snip: text.slice(text.indexOf("media_save_config"), text.indexOf("media_save_config") + 120),
+    });
   }
 
   // ---- 文本级替换：不依赖 JSON 层级，直接翻开关 ----

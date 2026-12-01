@@ -1,58 +1,38 @@
-# ============================================================
-# Egern 模块 · 小红书 / RedNote 去水印（含实况图 Live Photo）
-# 文档依据：https://egernapp.com/docs/configuration/modules
-#           https://egernapp.com/docs/javascript-api
-#
-# 在 profile 里引用（带版本号，避免 Egern 缓存旧脚本）：
-#   modules:
-#     - url: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main/rednote-egern.module.yaml?v=6"
-#       enabled: true
-#       update_interval: 3600
-# ============================================================
-
-name: "小红书去水印（含实况图）"
-description: "RedNote / 小红书去水印：普通图、视频、实况图；解锁作者关闭的下载权限。v4 修复图片不显示。"
-author: "lead"
-homepage: "https://github.com/yyhhjjj/rednote-egern"
-icon: "sparkles"
-
-# 脚本地址前缀 + 版本号（改脚本就改 VERSION，强制刷新缓存）
+name: 小红书去水印（含实况图）
+description: RedNote / 小红书去水印：普通图、视频、实况图；解锁作者关闭的下载权限。v4 修复图片不显示。
+author: lead
+homepage: https://github.com/yyhhjjj/rednote-egern
+icon: sparkles
 compat_arguments:
-  BASE: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main"
-  VERSION: "6"
-
+  BASE: https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main
+  VERSION: '7'
 scriptings:
-  - http_response:
-      name: "RedNote 去水印"
-      match: '^https?://([a-z0-9-]+\.)*(xiaohongshu\.com|rnote\.com)/.*'
-      script_url: "{{{BASE}}}/rednote-live.js?v={{{VERSION}}}"
-      body_required: true          # 必须，否则读不到 body
-      binary_body: false
-      max_size: 10485760           # 10 MB，详情页大 JSON 也不漏
-      timeout: 20
-      update_interval: 3600
-
+- http_response:
+    name: RedNote 去水印
+    match: ^https?://([a-z0-9-]+\.)*(xiaohongshu\.com|rnote\.com)/.*
+    script_url: '{{{BASE}}}/rednote-live.js?v={{{VERSION}}}'
+    body_required: true
+    binary_body: false
+    max_size: 10485760
+    timeout: 20
+    update_interval: 3600
 mitm:
   hostnames:
-    - "*.xiaohongshu.com"
-    - "*.xhscdn.com"
-    - "*.rnote.com"
-    - "*.xhslink.com"
-
+  - '*.xiaohongshu.com'
+  - '*.rnote.com'
 http_captures:
-  - "*.xiaohongshu.com"
-  - "*.rnote.com"
-
+- '*.xiaohongshu.com'
+- '*.rnote.com'
 rules:
-  - domain_suffix:
-      match: xhscdn.com
-      policy: DIRECT
-  - domain_suffix:
-      match: xhslive.com
-      policy: DIRECT
-  - domain_suffix:
-      match: xhsstatic.com
-      policy: DIRECT
-  - domain_suffix:
-      match: xhslink.com
-      policy: DIRECT
+- domain_suffix:
+    match: xhscdn.com
+    policy: DIRECT
+- domain_suffix:
+    match: xhslive.com
+    policy: DIRECT
+- domain_suffix:
+    match: xhsstatic.com
+    policy: DIRECT
+- domain_suffix:
+    match: xhslink.com
+    policy: DIRECT

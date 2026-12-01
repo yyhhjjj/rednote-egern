@@ -1,37 +1,42 @@
 // rednote-live.js — Egern 原生脚本（Response 类型）
-// 文档依据：https://egernapp.com/docs/javascript-api
-//
-// v9：加「端点侦察」——把经过脚本的每条 host+path 去重记到 ctx.storage，
-//     日志里只打一次 SEEN，避免刷屏，同时能一次看清小红书到底走了哪些接口。
-//     还会把疑似笔记对象的字段名 DUMP 出来，用来定位 note 数据在哪个响应里。
-//
-// 现状：v8 已验证 ct=json/ce=none 正常、封面正常；但 feed/detail 响应里
-//       v=i=f=s=u 全 0，说明「带 URL 的笔记 JSON」没有经过脚本，或字段名不同。
+// v11：按真实接口字段名改写。v10 的 DUMP 已确认小红书用的是 snake_case：
+//   data.note_list[].media_save_config / function_switch / note_text_press_options
+//   所以之前找 camelCase（imageList / originVideoKey / canSave）全部落空。
+//   v11 统一做 key 归一化（去下划线、转小写）再匹配，两种命名都吃。
 
-const MODE = "rewrite";     // "observe" | "rewrite"
+const MODE = "rewrite";
 const DEBUG = true;
-const DISCOVER = true;      // 端点去重记录
+const DISCOVER = true;
+const FULLKEY = true;   // 打印第一个笔记对象的全部字段名（只打一次）
 
 const CDN_VIDEO = "https://sns-video-bd.xhscdn.com/";
 const CDN_IMG = "https://sns-img-bd.xhscdn.com/";
 
 let CTX = null;
+let fullKeyDone = false;
 
 function log(s) {
-  if (DEBUG) { try { console.log("[rednote v10] " + s); } catch (e) {} }
+  if (DEBUG) { try { console.log("[rednote v11] " + s); } catch (e) {} }
 }
 
-// 端点去重（持久化，避免日志刷屏）
 function markSeen(hp) {
   if (!DISCOVER || !CTX) return false;
   try {
     const arr = CTX.storage.getJSON("seen") || [];
-    if (arr.includes(hp) || arr.length >= 80) return false;
+    if (arr.includes(hp) || arr.length >= 100) return false;
     arr.push(hp);
     CTX.storage.setJSON("seen", arr);
     return true;
   } catch (e) { return false; }
 }
+
+// 关键：字段名归一化。url_default / urlDefault / URL_DEFAULT → urldefault
+function norm(k) { return String(k).toLowerCase().replace(/[_-]/g, ""); }
+
+const URL_KEYS = new Set([
+  "url", "urldefault", "urlpre", "urltrace", "urlraw", "masterurl", "videourl",
+  "firstframe", "thumbnail", "thumb", "coverurl", "imgurl", "imageurl", "backupurl",
+]);
 
 function looksWatermarked(u) {
   return typeof u === "string" && /!(nd_dft_)?(wgth|wlteh|wmc|watermark)|watermark|waterMark/i.test(u);
@@ -46,71 +51,110 @@ function cleanUrl(u) {
   return out;
 }
 
+// 保存 / 下载权限：按归一化字段名自适应
 function unlockSave(node, stat) {
   for (const k of Object.keys(node)) {
     const v = node[k];
-    if (typeof v !== "boolean" && typeof v !== "number" && typeof v !== "string") continue;
-    if (/^(can|allow|is)?_?(save|download)/i.test(k) || /^(saveable|downloadable)$/i.test(k)) {
+    const n = norm(k);
+
+    // 白名单：can_save / canSave / allow_download / saveable / downloadable
+    if (/^(can|allow|is)?(save|download)/.test(n) || /^(saveable|downloadable)$/.test(n)) {
       if (v === false || v === 0 || v === "0" || v === "false") {
         node[k] = typeof v === "boolean" ? true : typeof v === "number" ? 1 : "1";
         stat.save++;
       }
     }
-    if (/^(disable|forbid|ban|no|close)_?(save|download)/i.test(k)) {
+    // 反向：disable_save / forbid_download / no_save / ban_save
+    if (/^(disable|forbid|ban|no|close)(save|download)/.test(n)) {
       if (v === true || v === 1 || v === "1" || v === "true") {
         node[k] = typeof v === "boolean" ? false : typeof v === "number" ? 0 : "0";
         stat.save++;
       }
     }
+    // media_save_config / function_switch / note_text_press_options 这些容器：里面的 save 布尔值也松绑
+    if (/^(mediasaveconfig|functionswitch|notetextpressoptions|saveconfig|shareconfig)$/.test(n) && v && typeof v === "object") {
+      unlockDeep(v, stat);
+    }
   }
 }
 
-let dumped = 0;
+// 容器内部：凡是名字带 save/download/enable 的布尔，统一放开（只动 false → true）
+function unlockDeep(o, stat) {
+  if (!o || typeof o !== "object") return;
+  if (Array.isArray(o)) { for (const v of o) unlockDeep(v, stat); return; }
+  for (const k of Object.keys(o)) {
+    const v = o[k];
+    const n = norm(k);
+    if (/save|download|press|longpress|menu/.test(n)) {
+      if (v === false) { o[k] = true; stat.save++; continue; }
+      if (v === 0) { o[k] = 1; stat.save++; continue; }
+      if (typeof v === "string" && /^(false|0|disabled?|hidden)$/i.test(v)) { o[k] = "true"; stat.save++; continue; }
+    }
+    if (v && typeof v === "object") unlockDeep(v, stat);
+  }
+}
+
 function walk(node, stat, path) {
   if (!node || typeof node !== "object") return;
   if (Array.isArray(node)) { for (const v of node) walk(v, stat, path); return; }
 
   const c = (typeof node.consumer === "object" && node.consumer) || {};
-  const vk = c.originVideoKey || node.originVideoKey;
-  const ik = c.originImageKey || node.originImageKey;
+  const vk = c.originVideoKey || c.origin_video_key || node.originVideoKey || node.origin_video_key;
+  const ik = c.originImageKey || c.origin_image_key || node.originImageKey || node.origin_image_key;
 
-  // DUMP：疑似笔记对象（含 imageList/noteId/desc/title 任一个）
-  const keys = Object.keys(node);
-  if (dumped < 8 && keys.some(k => /^(imageList|noteId|note_id|desc|title|time|user|interactInfo)$/.test(k))) {
-    dumped++;
-    log(`DUMP${path} keys=[${keys.slice(0, 14).join(",")}] vk=${String(vk || "").slice(0, 16)} ik=${String(ik || "").slice(0, 16)}`);
-    if (node.permission) log(`DUMP${path}.permission=${JSON.stringify(node.permission).slice(0, 160)}`);
+  // 第一个笔记对象：打印全部字段名，方便一次性看清结构
+  if (FULLKEY && !fullKeyDone && path && /note_list|noteList|note$|items/.test(path)) {
+    fullKeyDone = true;
+    log(`FULLKEY ${path} => [${Object.keys(node).join(",")}]`);
   }
 
-  const curVideo = node.url || node.masterUrl || node.videoUrl || "";
+  // 视频 / 实况图：换 originVideoKey 原始流
+  const curVideo = node.url || node.master_url || node.masterUrl || node.video_url || node.videoUrl || "";
   if (vk && curVideo && (looksWatermarked(curVideo) || !String(curVideo).includes(String(vk)))) {
     const u = CDN_VIDEO + vk;
     node.url = u;
-    if ("masterUrl" in node) node.masterUrl = u;
-    if ("videoUrl" in node) node.videoUrl = u;
-    if ("backupUrls" in node) node.backupUrls = [u];
+    for (const k of ["master_url", "masterUrl", "video_url", "videoUrl"]) if (k in node) node[k] = u;
+    if (Array.isArray(node.backup_urls)) node.backup_urls = [u];
+    if (Array.isArray(node.backupUrls)) node.backupUrls = [u];
     stat.video++;
   }
 
-  if (ik && String(ik).includes("/")) {
+  // 首帧：只在带水印时替换
+  if (ik) {
     const i = CDN_IMG + ik;
-    for (const k of ["firstFrame", "thumbnail"]) {
-      if (k in node && looksWatermarked(node[k]) && node[k] !== i) { node[k] = i; stat.image++; }
+    for (const k of Object.keys(node)) {
+      if (!URL_KEYS.has(norm(k))) continue;
+      const n2 = norm(k);
+      if ((n2 === "firstframe" || n2 === "thumbnail" || n2 === "thumb") &&
+          looksWatermarked(node[k]) && node[k] !== i) {
+        node[k] = i;
+        stat.image++;
+      }
     }
   }
 
-  for (const k of ["watermark", "waterMark", "hasWatermark", "watermarkType"]) {
-    if (!(k in node)) continue;
-    const v = node[k];
-    if (v === true || v === 1 || v === "1") {
-      node[k] = typeof v === "boolean" ? false : 0;
-      stat.flag++;
+  // 水印开关
+  for (const k of Object.keys(node)) {
+    const n = norm(k);
+    if (n === "watermark" || n === "haswatermark" || n === "needwatermark") {
+      const v = node[k];
+      if (v === true || v === 1 || v === "1") {
+        node[k] = typeof v === "boolean" ? false : 0;
+        stat.flag++;
+      }
+    }
+    if (n === "watermarktype") {
+      const v = node[k];
+      if (v === 1 || v === "1") { node[k] = 0; stat.flag++; }
     }
   }
 
+  // 保存 / 下载
   unlockSave(node, stat);
 
-  for (const k of ["url", "urlDefault", "urlPre", "urlTrace", "masterUrl", "videoUrl", "firstFrame", "thumbnail"]) {
+  // 所有 URL 字段清水印参数（两种命名都覆盖）
+  for (const k of Object.keys(node)) {
+    if (!URL_KEYS.has(norm(k))) continue;
     if (typeof node[k] === "string") {
       const n = cleanUrl(node[k]);
       if (n !== node[k]) { node[k] = n; stat.url++; }
@@ -123,10 +167,9 @@ function walk(node, stat, path) {
 export default async function (ctx) {
   CTX = ctx;
   const url = (ctx.request && ctx.request.url) || "";
-  let hp = url.split("?")[0];
+  const hp = url.split("?")[0];
 
   const ct = (ctx.response.headers && (ctx.response.headers["content-type"] || ctx.response.headers["Content-Type"])) || "";
-  const ce = (ctx.response.headers && (ctx.response.headers["content-encoding"] || ctx.response.headers["Content-Encoding"])) || "none";
 
   if (markSeen(hp)) {
     let n = 0;
@@ -134,20 +177,7 @@ export default async function (ctx) {
     log(`SEEN#${n} ct=${ct.slice(0, 30) || "-"} :: ${hp}`);
   }
 
-  if (MODE === "observe") {
-    log(`IN ct=${ct.slice(0, 40)} ce=${ce} :: ${hp.slice(0, 100)}`);
-    return;
-  }
-
-  if (/system_config\/watermark/i.test(url)) {
-    log("watermark => off");
-    return {
-      status: 200,
-      headers: { "Content-Type": "application/json" },
-      body: '{"enable":false,"watermark":false,"data":{"enable":false}}',
-    };
-  }
-
+  if (MODE === "observe") return;
   if (!/json|text/i.test(ct)) return;
 
   let data;
@@ -163,17 +193,8 @@ export default async function (ctx) {
   try { walk(data, stat, ""); } catch (e) { log("walk err " + e.message); return { body: data }; }
 
   const hit = stat.video + stat.image + stat.flag + stat.save + stat.url;
-  if (!hit) {
-    try {
-      const raw = JSON.stringify(data);
-      if (/"imageList"|"originVideoKey"|"noteId"|"note_id"|"watermark"/.test(raw)) {
-        log(`NOHIT note-json keys=[${Object.keys(data).slice(0, 12).join(",")}] :: ${hp.slice(0, 80)}`);
-      }
-    } catch (e) {}
-  }
-  // 只打有改动的，或疑似笔记接口，避免刷屏
-  if (hit || /feed|note|detail|share/i.test(hp)) {
-    log(`OUT ${hit ? "改写" : "透传"} v=${stat.video} i=${stat.image} f=${stat.flag} s=${stat.save} u=${stat.url} :: ${hp.slice(0, 90)}`);
+  if (hit || /feed|note|detail/i.test(hp)) {
+    log(`OUT ${hit ? "改写" : "透传"} v=${stat.video} i=${stat.image} f=${stat.flag} s=${stat.save} u=${stat.url} :: ${hp.slice(0, 80)}`);
   }
 
   return { body: data };

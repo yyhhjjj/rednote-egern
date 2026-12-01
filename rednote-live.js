@@ -9,6 +9,9 @@ const DEBUG = true;
 const DISCOVER = true;
 const FULLKEY = true;   // 打印第一个笔记对象的全部字段名（只打一次）
 
+// 把诊断信息 POST 到 Mac 上的接收服务（同 Wi-Fi）
+const LOG_URL = "http://172.16.10.207:8899/log";
+
 const CDN_VIDEO = "https://sns-video-bd.xhscdn.com/";
 const CDN_IMG = "https://sns-img-bd.xhscdn.com/";
 
@@ -16,7 +19,18 @@ let CTX = null;
 let fullKeyDone = false;
 
 function log(s) {
-  if (DEBUG) { try { console.log("[rednote v12] " + s); } catch (e) {} }
+  if (DEBUG) { try { console.log("[rednote v13] " + s); } catch (e) {} }
+}
+
+// 上报一条诊断记录到 Mac（失败静默）
+async function report(obj) {
+  if (!CTX) return;
+  try {
+    let n = CTX.storage.getJSON("rptN") || 0;
+    if (n >= 120) return;
+    CTX.storage.setJSON("rptN", n + 1);
+    await CTX.http.post(LOG_URL, { body: obj, timeout: 3000 });
+  } catch (e) {}
 }
 
 function markSeen(hp) {
@@ -106,6 +120,7 @@ function walk(node, stat, path) {
   if (FULLKEY && !fullKeyDone && path && /note_list|noteList|note$|items/.test(path)) {
     fullKeyDone = true;
     log(`FULLKEY ${path} => [${Object.keys(node).join(",")}]`);
+    report({ type: "fullkey", path, keys: Object.keys(node) });
   }
 
   // 视频 / 实况图：换 originVideoKey 原始流
@@ -152,6 +167,19 @@ function walk(node, stat, path) {
   // 保存 / 下载
   unlockSave(node, stat);
 
+  // 把 media_save_config 原样上报一次，弄清它的字段
+  try {
+    for (const k of Object.keys(node)) {
+      if (norm(k) === "mediasaveconfig" && node[k] && typeof node[k] === "object") {
+        const flag = CTX && CTX.storage.getJSON("mscDone");
+        if (!flag) {
+          CTX.storage.setJSON("mscDone", true);
+          report({ type: "msc", path: path + "." + k, value: JSON.stringify(node[k]).slice(0, 500) });
+        }
+      }
+    }
+  } catch (e) {}
+
   // 所有 URL 字段清水印参数（两种命名都覆盖）
   for (const k of Object.keys(node)) {
     if (!URL_KEYS.has(norm(k))) continue;
@@ -175,6 +203,7 @@ export default async function (ctx) {
     let n = 0;
     try { n = (CTX.storage.getJSON("seen") || []).length; } catch (e) {}
     log(`SEEN#${n} ct=${ct.slice(0, 30) || "-"} :: ${hp}`);
+    await report({ type: "seen", n, ct: ct.slice(0, 60), url: hp });
   }
 
   if (MODE === "observe") return;
@@ -194,6 +223,7 @@ export default async function (ctx) {
     data = JSON.parse(text);
   } catch (e) {
     log(`parse fail ${hp.slice(0, 60)} :: 原样返回 ${text.length}B`);
+    await report({ type: "parsefail", url: hp, len: text.length, head: text.slice(0, 120) });
     return { body: text };            // 不是 JSON（加密/HTML），原样透传
   }
   if (!data || typeof data !== "object") return { body: text };
@@ -204,6 +234,7 @@ export default async function (ctx) {
   const hit = stat.video + stat.image + stat.flag + stat.save + stat.url;
   if (hit || /feed|note|detail/i.test(hp)) {
     log(`OUT ${hit ? "改写" : "透传"} v=${stat.video} i=${stat.image} f=${stat.flag} s=${stat.save} u=${stat.url} :: ${hp.slice(0, 80)}`);
+    report({ type: "out", hit, v: stat.video, i: stat.image, f: stat.flag, s: stat.save, u: stat.url, url: hp });
   }
 
   return { body: data };

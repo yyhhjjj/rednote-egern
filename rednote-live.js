@@ -9,7 +9,7 @@
 // 之前 v16/v17 走的是「把 URL 的 ?imageView2 参数砍掉换原图」，
 // 那会让客户端去拉 3MB 原始 JPEG，慢且不是官方口径。v18 默认关闭。
 
-const VERSION = "v36";
+const VERSION = "v37";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 const STRIP_URLS = true;    // 实测：砍掉 xhscdn URL 的 query/! 后缀 = 无水印原图（普通图已验证有效）
@@ -174,25 +174,40 @@ function clean(node, depth, stat, path) {
     }
   }
 
-  // ---- 实况图：live_photo_file_id -> 原始流 ----
+  // ---- 实况图：live_photo_file_id -> 原始视频（实测 sns-video-bd 返回 200 video/quicktime 原片）----
   try {
     const fidKey = nk.find(k => /^live_?photo_?file_?id$/i.test(k));
     if (fidKey && typeof node[fidKey] === "string" && node[fidKey].includes("/")) {
       const origin = "https://sns-video-bd.xhscdn.com/" + node[fidKey];
       const lp = node.live_photo || node.livePhoto;
       let touched = 0;
+
+      const fixStreams = (streams) => {
+        if (!Array.isArray(streams)) return;
+        for (const st of streams) {
+          if (!st || typeof st !== "object") continue;
+          for (const k of ["master_url", "masterUrl", "url", "video_url", "videoUrl"]) {
+            if (k in st && st[k] !== origin) { st[k] = origin; touched++; }
+          }
+          if (Array.isArray(st.backup_urls)) { st.backup_urls = [origin]; touched++; }
+        }
+      };
+
       if (lp && typeof lp === "object") {
         const media = lp.media || {};
-        const vid = media.video || media.live_photo_video || {};
+        // 真实结构：live_photo.media.stream.{h264,h265,av1,...}[].master_url
+        if (media.stream && typeof media.stream === "object") {
+          for (const codec of Object.keys(media.stream)) fixStreams(media.stream[codec]);
+        }
+        const vid = media.video || {};
         for (const k of ["master_url", "masterUrl", "url", "video_url", "videoUrl"]) {
           if (k in vid && vid[k] !== origin) { vid[k] = origin; touched++; }
         }
-        if (Array.isArray(vid.backup_urls) && vid.backup_urls[0] !== origin) { vid.backup_urls = [origin]; touched++; }
       }
-      if (!reportedContainers.has("lp:" + path)) {
-        reportedContainers.add("lp:" + path);
-        report({ type: "lpfix", path, fid: node[fidKey], origin, touched,
-                 lp: JSON.stringify(lp || null).slice(0, 700) });
+
+      if (touched && !reportedContainers.has("lpfix:" + path)) {
+        reportedContainers.add("lpfix:" + path);
+        report({ type: "lpfix", path, fid: node[fidKey], origin, touched });
       }
     }
   } catch (e) {}

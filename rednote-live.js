@@ -9,12 +9,13 @@
 // 之前 v16/v17 走的是「把 URL 的 ?imageView2 参数砍掉换原图」，
 // 那会让客户端去拉 3MB 原始 JPEG，慢且不是官方口径。v18 默认关闭。
 
-const VERSION = "v38";
+const VERSION = "v40";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 const STRIP_URLS = true;    // 实测：砍掉 xhscdn URL 的 query/! 后缀 = 无水印原图（普通图已验证有效）
 
 let CTX = null;
+let CUR_HP = "";   // clean() 里要用的当前 URL（clean 作用域内拿不到 hp）
 let rptN = 0;
 let booted = false;
 const reportedContainers = new Set();
@@ -160,13 +161,13 @@ function clean(node, depth, stat, path) {
   {
     const lpKey = nk.find(k => /^live_?photo$/i.test(k));
     const fidKey0 = nk.find(k => /^live_?photo_?file_?id$/i.test(k));
-    const tag = "lp2:" + hp + ":" + (fidKey0 ? node[fidKey0] : "noid");
+    const tag = "lp2:" + CUR_HP + ":" + (fidKey0 ? node[fidKey0] : "noid");
     if ((lpKey || fidKey0) && !reportedContainers.has(tag) && reportedContainers.size < 20) {
       reportedContainers.add(tag);
       const lpVal = lpKey ? node[lpKey] : null;
       report({
         type: "lp2",
-        url: hp,
+        url: CUR_HP,
         fid: fidKey0 ? node[fidKey0] : null,
         nodeKeys: nk.slice(0, 16),
         lp: lpKey ? JSON.stringify(lpVal).slice(0, 900) : null,
@@ -237,6 +238,8 @@ function clean(node, depth, stat, path) {
 
 export default async function (ctx) {
   CTX = ctx;
+  const __u = (ctx.request && ctx.request.url) || "";
+  CUR_HP = __u.split("?")[0];
   if (!booted) {
     booted = true;
     try {
@@ -417,5 +420,10 @@ export default async function (ctx) {
     }
   }
 
-  return { body: text };
+  // 返回 data 的序列化结果：flip 已写进 data，clean 的修改也在 data 上
+  try {
+    return { body: JSON.stringify(data) };
+  } catch (e) {
+    return { body: text };
+  }
 }

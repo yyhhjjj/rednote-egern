@@ -19,7 +19,7 @@ const CDN_IMG = "https://sns-img-bd.xhscdn.com/";
 const dec = new TextDecoder("utf-8");
 const enc = new TextEncoder();
 
-function log(s) { if (DEBUG) { try { console.log("[rednote] " + s); } catch (e) {} } }
+function log(s) { if (DEBUG) { try { console.log("[rednote v4] " + s); } catch (e) {} } }
 
 // 去掉 CDN URL 上的水印派生参数，保留 host 与 path
 function cleanUrl(u) {

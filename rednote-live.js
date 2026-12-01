@@ -9,7 +9,7 @@
 // 之前 v16/v17 走的是「把 URL 的 ?imageView2 参数砍掉换原图」，
 // 那会让客户端去拉 3MB 原始 JPEG，慢且不是官方口径。v18 默认关闭。
 
-const VERSION = "v24";
+const VERSION = "v25";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 const STRIP_URLS = true;    // 实测：砍掉 xhscdn URL 的 query/! 后缀 = 无水印原图（普通图已验证有效）
@@ -203,12 +203,40 @@ export default async function (ctx) {
     }
   }
 
+  // ---- 文本级替换：不依赖 JSON 层级，直接翻开关 ----
+  let flipped = 0;
+  {
+    const rules = [
+      [/"disable_watermark"\s*:\s*false/g, '"disable_watermark":true'],
+      [/"disable_save"\s*:\s*true/g,      '"disable_save":false'],
+      [/"disable_weibo_cover"\s*:\s*true/g, '"disable_weibo_cover":false'],
+      [/"watermark"\s*:\s*true/g,          '"watermark":false'],
+      [/"has_watermark"\s*:\s*true/g,      '"has_watermark":false'],
+    ];
+    for (const [re, rep] of rules) {
+      const m = text.match(re);
+      if (m) { flipped += m.length; text = text.replace(re, rep); }
+    }
+    // function_switch 里的下载项：enable:false -> true，并去掉 reason
+    const fsRe = /\{[^{}]*"type"\s*:\s*"(?:image_download|video_download|live_photo_download)"[^{}]*\}/g;
+    text = text.replace(fsRe, (blk) => {
+      let out = blk.replace(/"enable"\s*:\s*false/g, '"enable":true');
+      out = out.replace(/,\s*"reason"\s*:\s*"[^"]*"/g, "");
+      if (out !== blk) flipped++;
+      return out;
+    });
+  }
+  if (flipped) {
+    report({ type: "flip", n: flipped, url: hp });
+    log(`FLIP ${flipped} :: ${hp.slice(0, 70)}`);
+  }
+
   let data;
   try {
     data = JSON.parse(text);
   } catch (e) {
     log(`parse fail ${hp.slice(0, 60)} :: ${e.message}`);
-    return { body: text };
+    return { body: text };   // 文本级替换已生效，原样回传
   }
   if (!isObj(data)) return { body: text };
 

@@ -10,7 +10,7 @@ const DISCOVER = true;
 const FULLKEY = true;   // 打印第一个笔记对象的全部字段名（只打一次）
 
 // 把诊断信息 POST 到 Mac 上的接收服务（同 Wi-Fi）
-const VERSION = "v16";
+const VERSION = "v17";
 const LOG_URL = "http://172.16.10.207:8899/log";
 
 const CDN_VIDEO = "https://sns-video-bd.xhscdn.com/";
@@ -19,9 +19,10 @@ const CDN_IMG = "https://sns-img-bd.xhscdn.com/";
 let CTX = null;
 let ORIGIN_MODE = false;   // 详情/保存类接口：去掉 imageView2 参数直接取原图
 let fullKeyDone = 0;
+let origSample = 0;
 
 function log(s) {
-  if (DEBUG) { try { console.log("[rednote v16] " + s); } catch (e) {} }
+  if (DEBUG) { try { console.log("[rednote v17] " + s); } catch (e) {} }
 }
 
 // 上报一条诊断记录到 Mac（失败静默）
@@ -186,15 +187,24 @@ function walk(node, stat, path) {
 
   // 详情类接口：直接去掉 query，拿 CDN 原始图（实测 3.2MB jpeg 原图，无水印）
   if (ORIGIN_MODE) {
-    const fid = node.fileid || node.file_id || node.fileId;
-    if (fid && typeof fid === "string" && fid.length > 8) {
-      for (const k of Object.keys(node)) {
-        if (!URL_KEYS.has(norm(k))) continue;
-        if (typeof node[k] !== "string" || !/^https?:\/\//.test(node[k])) continue;
-        const host = node[k].split("/")[2];
-        if (!host || !/xhscdn\.com$/.test(host)) continue;
-        const clean = `https://${host}/${fid}`;
-        if (node[k] !== clean) { node[k] = clean; stat.image++; }
+    for (const k of Object.keys(node)) {
+      if (!URL_KEYS.has(norm(k))) continue;
+      const v = node[k];
+      if (typeof v !== "string" || !/^https?:\/\//.test(v)) continue;
+      const host = v.split("/")[2] || "";
+      if (!/xhscdn\.com$/.test(host)) continue;
+
+      // 去掉 query 和 ! 后缀，只留 host + 路径 = CDN 原始文件（实测无水印）
+      let clean = v.split("?")[0].split("#")[0];
+      clean = clean.split("!")[0];
+
+      if (clean && clean !== v) {
+        if (origSample < 3) {
+          origSample++;
+          report({ type: "origin", from: v.slice(0, 130), to: clean.slice(0, 130) });
+        }
+        node[k] = clean;
+        stat.image++;
       }
     }
   }

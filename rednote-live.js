@@ -10,17 +10,18 @@ const DISCOVER = true;
 const FULLKEY = true;   // 打印第一个笔记对象的全部字段名（只打一次）
 
 // 把诊断信息 POST 到 Mac 上的接收服务（同 Wi-Fi）
-const VERSION = "v15";
+const VERSION = "v16";
 const LOG_URL = "http://172.16.10.207:8899/log";
 
 const CDN_VIDEO = "https://sns-video-bd.xhscdn.com/";
 const CDN_IMG = "https://sns-img-bd.xhscdn.com/";
 
 let CTX = null;
-let fullKeyDone = false;
+let ORIGIN_MODE = false;   // 详情/保存类接口：去掉 imageView2 参数直接取原图
+let fullKeyDone = 0;
 
 function log(s) {
-  if (DEBUG) { try { console.log("[rednote v15] " + s); } catch (e) {} }
+  if (DEBUG) { try { console.log("[rednote v16] " + s); } catch (e) {} }
 }
 
 // 上报一条诊断记录到 Mac（失败静默）
@@ -119,9 +120,9 @@ function walk(node, stat, path) {
 
   // 第一个笔记对象：打印全部字段名，方便一次性看清结构
   const normKeys = Object.keys(node).map(norm);
-  const isNoteLike = normKeys.some(k => /^(mediasaveconfig|imagelist|notelist|noteid|videolist|livephoto)$/.test(k));
-  if (FULLKEY && isNoteLike && !fullKeyDone) {
-    fullKeyDone = true;
+  const isNoteLike = normKeys.some(k => /^(mediasaveconfig|imagelist|imageslist|videolist|livephoto)$/.test(k));
+  if (FULLKEY && isNoteLike && fullKeyDone < 3) {
+    fullKeyDone++;
     log(`FULLKEY ${path} => [${Object.keys(node).join(",")}]`);
     report({ type: "fullkey", path, keys: Object.keys(node) });
   }
@@ -183,6 +184,21 @@ function walk(node, stat, path) {
     }
   } catch (e) {}
 
+  // 详情类接口：直接去掉 query，拿 CDN 原始图（实测 3.2MB jpeg 原图，无水印）
+  if (ORIGIN_MODE) {
+    const fid = node.fileid || node.file_id || node.fileId;
+    if (fid && typeof fid === "string" && fid.length > 8) {
+      for (const k of Object.keys(node)) {
+        if (!URL_KEYS.has(norm(k))) continue;
+        if (typeof node[k] !== "string" || !/^https?:\/\//.test(node[k])) continue;
+        const host = node[k].split("/")[2];
+        if (!host || !/xhscdn\.com$/.test(host)) continue;
+        const clean = `https://${host}/${fid}`;
+        if (node[k] !== clean) { node[k] = clean; stat.image++; }
+      }
+    }
+  }
+
   // 所有 URL 字段清水印参数（两种命名都覆盖）
   for (const k of Object.keys(node)) {
     if (!URL_KEYS.has(norm(k))) continue;
@@ -240,6 +256,8 @@ export default async function (ctx) {
     return { body: text };            // 不是 JSON（加密/HTML），原样透传
   }
   if (!data || typeof data !== "object") return { body: text };
+
+  ORIGIN_MODE = /detailfeed|imagefeed|note\/detail|note_detail|detail/i.test(hp);
 
   // 重点接口：把 body 样本和里面的 URL 样本报上来
   if (/homefeed|detailfeed|imagefeed|localfeed|note\/detail|feed/i.test(hp)) {

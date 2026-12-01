@@ -9,7 +9,7 @@
 // 之前 v16/v17 走的是「把 URL 的 ?imageView2 参数砍掉换原图」，
 // 那会让客户端去拉 3MB 原始 JPEG，慢且不是官方口径。v18 默认关闭。
 
-const VERSION = "v43";
+const VERSION = "v44";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 const STRIP_URLS = true;    // 实测：砍掉 xhscdn URL 的 query/! 后缀 = 无水印原图（普通图已验证有效）
@@ -38,9 +38,14 @@ function enableSaving(node) {
   // media_save_config：小红书在这里控制「能不能存」「存的时候要不要烧水印」
   if (isObj(node.media_save_config)) {
     const m = node.media_save_config;
-    if (m.disable_save !== false) m.disable_save = false;
-    if (m.disable_watermark !== true) m.disable_watermark = true;
-    if ("disable_weibo_cover" in m) m.disable_weibo_cover = true;
+    const isFalse = (v) => v === false || v === "false" || v === 0 || v === "0";
+    const isTrue = (v) => v === true || v === "true" || v === 1 || v === "1";
+    if (!isFalse(m.disable_save)) {
+      m.disable_save = typeof m.disable_save === "string" ? "false" : (typeof m.disable_save === "number" ? 0 : false);
+    }
+    if (!isTrue(m.disable_watermark)) {
+      m.disable_watermark = typeof m.disable_watermark === "string" ? "true" : (typeof m.disable_watermark === "number" ? 1 : true);
+    }
   }
 
   // function_switch：数组，元素形如 {type:"image_download", enable:false, reason:"作者已关闭下载"}
@@ -214,21 +219,36 @@ function clean(node, depth, stat, path) {
   } catch (e) {}
 
   // 兜底：笔记对象没有 media_save_config 就补一个（detailfeed/preload 就没有）
+  // ⚠️ 必须保留原字段类型：homefeed 里是字符串 "true"/"false"，imagefeed 里是布尔。
+  //    以前无条件写布尔 true，会把 "true" 覆盖成 true，客户端按字符串比对时判定失败 → 水印又出现。
   {
+    const setFlag = (obj, key, want) => {
+      const cur = obj[key];
+      let same;
+      if (want === true) same = cur === true || cur === "true" || cur === 1 || cur === "1";
+      else same = cur === false || cur === "false" || cur === 0 || cur === "0";
+      if (same) return false;
+      if (cur === undefined) obj[key] = want;
+      else if (typeof cur === "string") obj[key] = want ? "true" : "false";
+      else if (typeof cur === "number") obj[key] = want ? 1 : 0;
+      else obj[key] = want;
+      return true;
+    };
+
     const looksNote = nkn.includes("imageslist") || nkn.includes("imagelist") || nkn.includes("noteattributes");
     if (looksNote) {
       if (!isObj(node.media_save_config)) {
         node.media_save_config = { disable_save: false, disable_watermark: true, disable_weibo_cover: false };
         stat.save++;
       } else {
-        if (node.media_save_config.disable_save !== false) { node.media_save_config.disable_save = false; stat.save++; }
-        if (node.media_save_config.disable_watermark !== true) { node.media_save_config.disable_watermark = true; stat.save++; }
+        if (setFlag(node.media_save_config, "disable_save", false)) stat.save++;
+        if (setFlag(node.media_save_config, "disable_watermark", true)) stat.save++;
       }
     }
   }
 
   const before = JSON.stringify(node.media_save_config || null);
-  enableSaving(node);
+  enableSaving(node);   // 内部已按类型判断
   if (before !== JSON.stringify(node.media_save_config || null)) stat.save++;
 
   for (const k of Object.keys(node)) {

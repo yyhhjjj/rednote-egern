@@ -9,7 +9,7 @@
 // 之前 v16/v17 走的是「把 URL 的 ?imageView2 参数砍掉换原图」，
 // 那会让客户端去拉 3MB 原始 JPEG，慢且不是官方口径。v18 默认关闭。
 
-const VERSION = "v32";
+const VERSION = "v33";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 const STRIP_URLS = true;    // 实测：砍掉 xhscdn URL 的 query/! 后缀 = 无水印原图（普通图已验证有效）
@@ -266,45 +266,43 @@ export default async function (ctx) {
     });
   }
 
-  // ---- 文本级替换：不依赖 JSON 层级，直接翻开关 ----
+  // ---- 文本级替换：兼容 true/false 与 "true"/"false"，也兼容被转义的引号 ----
   let flipped = 0;
   {
-    // 值可能是 true/false，也可能是字符串 "true"/"false"，统一按原类型翻
-    const flipVal = (text, key, fromVal, toVal) => {
+    const flipVal = (src, key, fromVal, toVal) => {
       let n = 0;
-      const re = new RegExp('"' + key + '"\\s*:\\s*(\\[^"]*\\)?(\\w+)', "g");
-      text = text.replace(re, (m, bs, val) => {
-        if (val.toLowerCase() !== fromVal) return m;
+      const re = new RegExp('\\\\?"' + key + '\\\\?"\\s*:\\s*\\\\?"?(\\w+)', "g");
+      const out = src.replace(re, (m, val) => {
+        if (String(val).toLowerCase() !== fromVal) return m;
         n++;
-        const quote = bs && bs.includes("\\") ? '\\"' : '"';
-        return quote + key + quote + ":" + (/^[\"']/.test(val) ? '"' + toVal + '"' : toVal);
+        return m.replace(val, toVal);
       });
-      return [text, n];
+      return [out, n];
     };
-    const rules = [
+
+    const pairs = [
       ["disable_watermark", "false", "true"],
       ["disable_save", "true", "false"],
       ["disable_weibo_cover", "true", "false"],
       ["watermark", "true", "false"],
       ["has_watermark", "true", "false"],
     ];
-    for (const [k, from, to] of rules) {
+    for (const [k, from, to] of pairs) {
       const [t2, n] = flipVal(text, k, from, to);
-      text = t2; flipped += n;
+      text = t2;
+      flipped += n;
     }
-    for (const [re, rep] of rules) {
-      const m = text.match(re);
-      if (m) { flipped += m.length; text = text.replace(re, rep); }
-    }
+
     // function_switch 里的下载项：enable:false -> true，并去掉 reason
     const fsRe = /\{[^{}]*"type"\s*:\s*"(?:image_download|video_download|live_photo_download)"[^{}]*\}/g;
     text = text.replace(fsRe, (blk) => {
-      let out = blk.replace(/"enable"\s*:\s*false/g, '"enable":true');
+      let out = blk.replace(/"enable"\s*:\s*(?:false|"false")/g, '"enable":true');
       out = out.replace(/,\s*"reason"\s*:\s*"[^"]*"/g, "");
       if (out !== blk) flipped++;
       return out;
     });
   }
+
   if (/media_save_config|disable_watermark|function_switch/.test(text) || flipped) {
     report({ type: "flip", n: flipped, url: hp, len: text.length });
     log(`FLIP ${flipped} :: ${hp.slice(0, 70)}`);

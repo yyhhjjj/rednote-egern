@@ -5,7 +5,7 @@
 #
 # profile 引用（版本号必须带，否则 Egern 用缓存）：
 #   modules:
-#     - url: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main/rednote-egern.module.yaml?v=9"
+#     - url: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main/rednote-egern.module.yaml?v=10"
 #       enabled: true
 #       update_interval: 600
 # ============================================================
@@ -18,7 +18,7 @@ icon: "sparkles"
 
 compat_arguments:
   BASE: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main"
-  VERSION: "9"
+  VERSION: "10"
 
 scriptings:
   - http_response:

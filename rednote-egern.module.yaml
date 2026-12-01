@@ -6,20 +6,20 @@
 #
 # profile 引用：
 #   modules:
-#     - url: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main/rednote-egern.module.yaml?v=21"
+#     - url: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main/rednote-egern.module.yaml?v=22"
 #       enabled: true
 #       update_interval: 600
 # ============================================================
 
 name: "小红书去水印（含实况图）"
-description: "RedNote / 小红书：关水印（media_save_config.disable_watermark）、解锁下载（function_switch.image_download）、去开屏与广告域名。v18"
+description: "RedNote / 小红书：关水印（media_save_config.disable_watermark）、解锁下载（function_switch.image_download）、去开屏与广告域名。版本：{{{VERSION}}}"
 author: "lead"
 homepage: "https://github.com/yyhhjjj/rednote-egern"
 icon: "sparkles"
 
 compat_arguments:
   BASE: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main"
-  VERSION: "21"
+  VERSION: "22"
 
 # ---------- 广告域名直接拒 ----------
 rules:
@@ -70,7 +70,7 @@ map_locals:
 scriptings:
   - http_response:
       name: "笔记去水印与解锁保存"
-      match: '^https://(?:edith|rec|www)\.(?:rnote|xiaohongshu)\.com/api/sns/v\d+/note/(?:detailfeed(?:/preload)?|feed|imagefeed)(?:\?|$)'
+      match: '^https://(?:edith|rec|www|ci|pages|so|search)\.(?:rnote|xiaohongshu)\.com/'
       script_url: "{{{BASE}}}/rednote-live.js?v={{{VERSION}}}"
       body_required: true
       binary_body: false

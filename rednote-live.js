@@ -1,6 +1,7 @@
 // rednote-live.js — Egern 原生脚本（Response 类型）
 // 文档依据：https://egernapp.com/docs/javascript-api
 //
+// v6 关键改动：实况图只替换「确实带水印标记」的地址，不再无脑覆盖首帧；新增 DUMP 诊断输出
 // v5 关键改动：改写后清掉 content-encoding / content-length，否则客户端按旧 gzip 长度解码失败 → 图片全白
 // v4 关键改动：不再依赖 ctx.response.json()，改用 arrayBuffer 一次性读全量，
 //              任何分支都把原始字节还回去 —— 彻底避免「body 被消费后响应变空导致图片全白」。
@@ -13,6 +14,7 @@
 const IMAGE_MODE = "strip";   // strip = 只清水印参数（安全）| origin = 换 originImageKey（个别会 404）
 const VIDEO_MODE = "origin";  // origin = 换成 originVideoKey 原始流（实况图去水印关键）
 const DEBUG = true;
+const DUMP = true;      // 打印每个图片/视频候选（只打前 5 条），用来定位哪条带水印
 
 const CDN_VIDEO = "https://sns-video-bd.xhscdn.com/";
 const CDN_IMG = "https://sns-img-bd.xhscdn.com/";
@@ -24,6 +26,19 @@ const enc = new TextEncoder();
 // 改写响应后必须把压缩相关头部清掉：
 // 否则 Egern 发的是解压后的新字节，但头部还写着 content-encoding: gzip / 旧的 content-length，
 // 客户端解码失败 → 列表空白、封面不显示。
+// 判断这个 URL 是否带水印标记
+function looksWatermarked(u) {
+  if (typeof u !== "string") return false;
+  return /!(nd_dft_)?(wgth|wlteh|wmc|watermark)|watermark|waterMark/i.test(u);
+}
+
+let dumpCount = 0;
+function dump(label, o, extra) {
+  if (!DUMP || dumpCount >= 5) return;
+  dumpCount++;
+  log(`DUMP ${label}${extra ? " " + extra : ""} url=${(o && o.url) || ""} firstFrame=${(o && o.firstFrame) || ""} keys=${o ? Object.keys(o).slice(0, 8).join(",") : ""}`);
+}
+
 function normalizeHeaders(ctx) {
   try {
     const h = ctx.response.headers;
@@ -33,7 +48,7 @@ function normalizeHeaders(ctx) {
   } catch (e) {}
 }
 
-function log(s) { if (DEBUG) { try { console.log("[rednote v5] " + s); } catch (e) {} } }
+function log(s) { if (DEBUG) { try { console.log("[rednote v6] " + s); } catch (e) {} } }
 
 // 去掉 CDN URL 上的水印派生参数，保留 host 与 path
 function cleanUrl(u) {
@@ -79,22 +94,32 @@ function walk(node, stat) {
   const vk = c.originVideoKey || node.originVideoKey || node.origin_video_key;
   const ik = c.originImageKey || node.originImageKey || node.origin_image_key;
 
-  // ① 视频 / 实况图 → originVideoKey 原始流
-  if (VIDEO_MODE === "origin" && vk &&
-      (node.url || node.masterUrl || node.videoUrl || Array.isArray(node.backupUrls))) {
-    const u = CDN_VIDEO + vk;
-    node.url = u;
-    if ("masterUrl" in node) node.masterUrl = u;
-    if ("videoUrl" in node) node.videoUrl = u;
-    if ("backupUrls" in node) node.backupUrls = [u];
-    stat.video++;
+  // ① 视频 / 实况图：只在「当前地址确实带水印」时换成 originVideoKey
+  const curVideo = node.url || node.masterUrl || node.videoUrl || "";
+  if (vk) dump("video", node, "vk=" + String(vk).slice(0, 12));
+
+  if (VIDEO_MODE === "origin" && vk && curVideo) {
+    const needSwap = looksWatermarked(curVideo) || !String(curVideo).includes(String(vk));
+    if (needSwap) {
+      const u = CDN_VIDEO + vk;
+      node.url = u;
+      if ("masterUrl" in node) node.masterUrl = u;
+      if ("videoUrl" in node) node.videoUrl = u;
+      if ("backupUrls" in node) node.backupUrls = [u];
+      stat.video++;
+    }
   }
 
-  // ② 图片
-  if (IMAGE_MODE === "origin" && ik && ik.includes("/")) {
+  // ② 图片 / 实况图首帧：同样只在带水印时替换，避免把干净的首帧换成带水印的
+  if (ik) dump("image", node, "ik=" + String(ik).slice(0, 12));
+  if (IMAGE_MODE === "origin" && ik && String(ik).includes("/")) {
     const i = CDN_IMG + ik;
-    if ("firstFrame" in node) { node.firstFrame = i; stat.image++; }
-    if ("thumbnail" in node) { node.thumbnail = i; stat.image++; }
+    for (const k of ["firstFrame", "thumbnail"]) {
+      if (k in node && looksWatermarked(node[k]) && node[k] !== i) {
+        node[k] = i;
+        stat.image++;
+      }
+    }
   }
 
   // ③ 水印开关老实

@@ -9,20 +9,21 @@
 // 之前 v16/v17 走的是「把 URL 的 ?imageView2 参数砍掉换原图」，
 // 那会让客户端去拉 3MB 原始 JPEG，慢且不是官方口径。v18 默认关闭。
 
-const VERSION = "v19";
+const VERSION = "v20";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 const STRIP_URLS = true;    // 实测：砍掉 xhscdn URL 的 query/! 后缀 = 无水印原图（普通图已验证有效）
 
 let CTX = null;
 let rptN = 0;
+let booted = false;
 
 function log(s) {
   if (DEBUG) { try { console.log("[rednote " + VERSION + "] " + s); } catch (e) {} }
 }
 
 async function report(obj) {
-  if (!CTX || rptN >= 150) return;
+  if (!CTX || rptN >= 600) return;
   rptN++;
   try { await CTX.http.post(LOG_URL, { body: obj, timeout: 3000 }); } catch (e) {}
 }
@@ -60,6 +61,18 @@ function enableSaving(node) {
   }
 
   // 部分接口平铺的开关
+  // 通用：任何 *watermark* 布尔/数值开关，一律关掉
+  for (const k of Object.keys(node)) {
+    const n = k.toLowerCase().replace(/[_-]/g, "");
+    if (!n.includes("watermark")) continue;
+    const v = node[k];
+    if (n.startsWith("disable") || n.startsWith("no") || n.startsWith("hide") || n.startsWith("close")) {
+      if (v !== true) { node[k] = typeof v === "number" ? 1 : true; }
+    } else if (v === true || v === 1 || v === "1") {
+      node[k] = typeof v === "boolean" ? false : 0;
+    }
+  }
+
   for (const k of ["can_save", "canSave", "can_download", "allow_download", "saveable", "downloadable"]) {
     if (k in node && (node[k] === false || node[k] === 0 || node[k] === "0")) node[k] = true;
   }
@@ -119,6 +132,19 @@ function clean(node, depth, stat) {
 
 export default async function (ctx) {
   CTX = ctx;
+  if (!booted) {
+    booted = true;
+    try {
+      if (CTX.storage.get("ver") !== VERSION) {
+        CTX.storage.set("ver", VERSION);
+        CTX.storage.delete("seen");
+        CTX.storage.delete("rptN");
+        CTX.storage.delete("mscDone");
+        report({ type: "boot", version: VERSION });
+      }
+    } catch (e) {}
+  }
+
   const url = (ctx.request && ctx.request.url) || "";
   const hp = url.split("?")[0];
   const ct = (ctx.response.headers && (ctx.response.headers["content-type"] || ctx.response.headers["Content-Type"])) || "";

@@ -9,10 +9,10 @@
 // 之前 v16/v17 走的是「把 URL 的 ?imageView2 参数砍掉换原图」，
 // 那会让客户端去拉 3MB 原始 JPEG，慢且不是官方口径。v18 默认关闭。
 
-const VERSION = "v18";
+const VERSION = "v19";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
-const STRIP_URLS = false;   // true = 额外把所有图片 URL 的 query/! 后缀砍掉（会显著变慢）
+const STRIP_URLS = true;    // 实测：砍掉 xhscdn URL 的 query/! 后缀 = 无水印原图（普通图已验证有效）
 
 let CTX = null;
 let rptN = 0;
@@ -83,9 +83,30 @@ function stripUrls(node, stat, depth) {
   }
 }
 
+let vidSample = 0;
+function reportVideo(node) {
+  if (vidSample >= 4) return;
+  const keys = Object.keys(node);
+  const urlKeys = keys.filter(k => /url|src|master|backup|stream/i.test(k));
+  if (!urlKeys.length) return;
+  vidSample++;
+  const sample = {};
+  for (const k of urlKeys.slice(0, 6)) {
+    if (typeof node[k] === "string" && /^https?:/.test(node[k])) sample[k] = node[k].slice(0, 150);
+    else if (Array.isArray(node[k])) sample[k] = "[array]";
+    else if (node[k] && typeof node[k] === "object") sample[k] = "[obj:" + Object.keys(node[k]).slice(0, 6).join(",") + "]";
+  }
+  report({ type: "vid", keys: keys.slice(0, 14), urls: sample });
+}
+
 function clean(node, depth, stat) {
   if (!isObj(node) || depth > 8) return;
   if (Array.isArray(node)) { for (const it of node) clean(it, depth, stat); return; }
+
+  const nk = Object.keys(node);
+  if (nk.some(k => /^(video|video_info|video_info_v2|media|stream|live_photo|livephoto)$/i.test(k))) {
+    reportVideo(node);
+  }
 
   const before = JSON.stringify(node.media_save_config || null);
   enableSaving(node);

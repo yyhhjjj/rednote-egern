@@ -5,7 +5,7 @@
 //   实况 → live_photo_file_id → sns-video-bd 原片；否则保留 image.stream.h264[0].masterUrl
 //   另：media_save_config 的 disable_watermark/disable_save 按原字段类型翻转
 
-const VERSION = "v49";
+const VERSION = "v51";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 
@@ -36,12 +36,19 @@ const URL_KEYS = new Set([
 // 重建域名（sns-img-qc）在部分 id 上会 403/404，导致封面整片空白。
 // 轻量清洗：只删水印派生后缀与 watermark 参数，保留 host/path/sign/t
 // （重建 URL 会让部分 id 404/403，导致封面空白）
+// 图片：保留完整 path（含 notes_pre_post/ 这类目录前缀），统一重建为 1920 JPG。
+// 实测 sns-img-qc.xhscdn.com/{完整path}?imageView2/2/w/1920/format/jpg = 200（media-parser 同款）
+// 之前只取最后一段会丢掉目录前缀 -> 404，封面就整片空白。
 function cleanImage(u) {
   if (typeof u !== "string" || !/^https?:\/\//.test(u)) return u;
-  let out = u.replace(/\\u002F/g, "/");
-  // 保留 host + path（+ /avatar/ 这类目录），去掉 query 与 ! 派生后缀 = CDN 原始文件
-  out = out.split("?")[0].split("#")[0].split("!")[0];
-  return out;
+  const s0 = u.replace(/\\u002F/g, "/");
+  const rest = s0.split("//")[1];
+  if (!rest) return u;
+  const host = rest.split("/")[0];
+  const path = rest.split("/").slice(1).join("/").split("?")[0].split("#")[0].split("!")[0];
+  if (!path) return u;
+  const newHost = /^sns-(img|na-i|webpic)/i.test(host) ? "sns-img-qc.xhscdn.com" : host;
+  return `https://${newHost}/${path}?imageView2/2/w/1920/format/jpg`;
 }
 
 function extractImageId(u) {
@@ -144,47 +151,33 @@ function enableSaving(node, stat) {
   }
 }
 
-// ===== 实况图：live_photo_file_id 优先；否则保留 stream.h264[0].masterUrl =====
+// ===== 实况图：保留 App 自己的 stream 地址（实测 sns-video-v3 + sign 可用，585KB）
+// 只有地址缺失时才用 live_photo_file_id 兜底；水印交给 disable_watermark 控制
 function fixLivePhoto(node, stat) {
   const keys = Object.keys(node);
   const fidKey = keys.find(k => /^live_?photo_?file_?id$/i.test(k));
   const lpKey = keys.find(k => /^live_?photo$/i.test(k));
+  if (!lpKey || !isObj(node[lpKey])) return;
 
-  if (fidKey && typeof node[fidKey] === "string" && node[fidKey].includes("/")) {
-    const origin = VID(node[fidKey]);
-    if (lpKey && isObj(node[lpKey])) {
-      const media = node[lpKey].media;
-      if (isObj(media) && isObj(media.stream)) {
-        for (const codec of Object.keys(media.stream)) {
-          const arr = media.stream[codec];
-          if (!Array.isArray(arr)) continue;
-          for (const st of arr) {
-            if (!isObj(st)) continue;
-            if (st.masterUrl && st.masterUrl !== origin) { st.masterUrl = origin; stat.live++; }
-            if (st.master_url && st.master_url !== origin) { st.master_url = origin; stat.live++; }
-          }
-        }
+  const media = node[lpKey].media;
+  if (!isObj(media) || !isObj(media.stream)) return;
+
+  const origin = fidKey && typeof node[fidKey] === "string" && node[fidKey].includes("/")
+    ? VID(node[fidKey]) : null;
+
+  for (const codec of Object.keys(media.stream)) {
+    const arr = media.stream[codec];
+    if (!Array.isArray(arr)) continue;
+    for (const st of arr) {
+      if (!isObj(st)) continue;
+      const u = st.masterUrl || st.master_url;
+      if (u) continue;                       // 已有地址 → 一律不动
+      if (origin) {
+        st.masterUrl = origin;
+        stat.live++;
       }
     }
   }
-}
-
-// 视频容器：把整棵 stream 里的 masterUrl 统一换成挑出来的干净流
-function fixVideoContainer(vidObj, stat) {
-  if (!isObj(vidObj)) return;
-  const clean = pickCleanVideo(vidObj);
-  if (!clean || !/^https?:/i.test(clean)) return;
-  const walk = (n, d) => {
-    if (!isObj(n) || d > 6) return;
-    if (Array.isArray(n)) { for (const it of n) walk(it, d); return; }
-    for (const k of Object.keys(n)) {
-      const nk = norm(k);
-      if ((nk === "masterurl" || nk === "videourl" || nk === "url") && typeof n[k] === "string" && isVideoUrl(n[k])) {
-        if (n[k] !== clean) { n[k] = clean; stat.video++; }
-      } else if (isObj(n[k])) walk(n[k], d + 1);
-    }
-  };
-  walk(vidObj, 0);
 }
 
 function clean(node, depth, stat, path) {

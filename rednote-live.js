@@ -5,7 +5,7 @@
 //   实况 → live_photo_file_id → sns-video-bd 原片；否则保留 image.stream.h264[0].masterUrl
 //   另：media_save_config 的 disable_watermark/disable_save 按原字段类型翻转
 
-const VERSION = "v51";
+const VERSION = "v52";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 
@@ -180,12 +180,60 @@ function fixLivePhoto(node, stat) {
   }
 }
 
+// 通用：任何 *watermark* 字段一律关掉（播放浮层也可能由它控制），保留原字段类型
+function killWatermarkFlags(node, stat) {
+  for (const k of Object.keys(node)) {
+    const v = node[k];
+    const n = norm(k);
+    if (!n.includes("watermark")) continue;
+    if (typeof v === "boolean" || typeof v === "number" || typeof v === "string") {
+      const isDisable = /^(disable|no|hide|close|remove)/.test(n);
+      const want = isDisable;
+      const cur = typeof v === "boolean" ? v : String(v);
+      const same = want ? (cur === true || cur === "true" || cur === 1 || cur === "1")
+                        : (cur === false || cur === "false" || cur === 0 || cur === "0");
+      if (!same) {
+        node[k] = typeof v === "boolean" ? want : (typeof v === "number" ? (want ? 1 : 0) : (want ? "true" : "false"));
+        stat.wm++;
+      }
+    }
+  }
+}
+
+let lpReported = 0;
+function reportLiveStreams(node) {
+  if (lpReported >= 2) return;
+  const keys = Object.keys(node);
+  const lpKey = keys.find(k => /^live_?photo$/i.test(k));
+  if (!lpKey || !isObj(node[lpKey])) return;
+  const media = node[lpKey].media;
+  if (!isObj(media) || !isObj(media.stream)) return;
+  lpReported++;
+  const out = [];
+  for (const codec of Object.keys(media.stream)) {
+    const arr = media.stream[codec];
+    if (!Array.isArray(arr)) continue;
+    for (const st of arr) {
+      if (!isObj(st)) continue;
+      out.push({
+        codec,
+        type: st.streamType != null ? st.streamType : st.stream_type,
+        desc: String(st.streamDesc || st.stream_desc || "").slice(0, 40),
+        url: String(st.masterUrl || st.master_url || "").slice(0, 110),
+      });
+    }
+  }
+  report({ type: "lpstream", url: CUR_HP, streams: out });
+}
+
 function clean(node, depth, stat, path) {
   if (!isObj(node) || depth > 8) return;
   if (Array.isArray(node)) { for (const it of node) clean(it, depth, stat, path); return; }
 
   enableSaving(node, stat);
   fixLivePhoto(node, stat);
+  killWatermarkFlags(node, stat);
+  reportLiveStreams(node);
   for (const k of Object.keys(node)) {
     if (/^(video|videoinfo|videov2|videoinfov2|media)$/i.test(norm(k)) && isObj(node[k])) {
       fixVideoContainer(node[k], stat);
@@ -272,7 +320,7 @@ export default async function (ctx) {
   try { data = JSON.parse(text); } catch (e) { return { body: text }; }
   if (!isObj(data)) return { body: text };
 
-  const stat = { video: 0, image: 0, live: 0, save: 0 };
+  const stat = { video: 0, image: 0, live: 0, save: 0, wm: 0 };
   try {
     clean(data, 0, stat, "");
     rewriteUrls(data, stat, 0);
@@ -281,12 +329,12 @@ export default async function (ctx) {
     return { body: data };
   }
 
-  const hit = stat.video + stat.image + stat.live + stat.save;
+  const hit = stat.video + stat.image + stat.live + stat.save + stat.wm;
   if (hit || /note|feed/i.test(hp)) {
     const tag = "out:" + hp;
     if (!seen.has(tag)) {
       seen.add(tag);
-      report({ type: "out", v: VERSION, video: stat.video, image: stat.image, live: stat.live, save: stat.save, url: hp });
+      report({ type: "out", v: VERSION, video: stat.video, image: stat.image, live: stat.live, save: stat.save, wm: stat.wm, url: hp });
     }
   }
 

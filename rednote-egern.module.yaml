@@ -19,7 +19,7 @@ icon: "sparkles"
 
 compat_arguments:
   BASE: "https://raw.githubusercontent.com/yyhhjjj/rednote-egern/main"
-  VERSION: "51"
+  VERSION: "52"
 
 # ---------- 广告域名直接拒 ----------
 rules:

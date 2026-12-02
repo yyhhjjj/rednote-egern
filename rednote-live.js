@@ -5,7 +5,7 @@
 //   实况 → live_photo_file_id → sns-video-bd 原片；否则保留 image.stream.h264[0].masterUrl
 //   另：media_save_config 的 disable_watermark/disable_save 按原字段类型翻转
 
-const VERSION = "v52";
+const VERSION = "v53";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 
@@ -205,10 +205,41 @@ function reportLiveStreams(node) {
   if (lpReported >= 2) return;
   const keys = Object.keys(node);
   const lpKey = keys.find(k => /^live_?photo$/i.test(k));
-  if (!lpKey || !isObj(node[lpKey])) return;
+  const fidKey = keys.find(k => /^live_?photo_?file_?id$/i.test(k));
+  if (!lpKey && !fidKey) return;
+  if (!lpKey || !isObj(node[lpKey])) {
+    // 只有 file_id、没有 stream 的情况，也报一条
+    lpReported++;
+    report({ type: "lpstream", url: CUR_HP, onlyFid: String(node[fidKey] || "").slice(0, 80), streams: [] });
+    return;
+  }
   const media = node[lpKey].media;
   if (!isObj(media) || !isObj(media.stream)) return;
   lpReported++;
+  // 在 stream 里找 _19 / type=19 的干净流；找到就把所有 stream 指向它
+  let cleanUrl = null;
+  for (const codec of Object.keys(media.stream)) {
+    const arr = media.stream[codec];
+    if (!Array.isArray(arr)) continue;
+    for (const st of arr) {
+      if (!isObj(st)) continue;
+      const u = String(st.masterUrl || st.master_url || "");
+      const t = Number(st.streamType != null ? st.streamType : st.stream_type);
+      if (t === 19 || /_19\.mp4/i.test(u)) { cleanUrl = u; break; }
+    }
+    if (cleanUrl) break;
+  }
+  if (cleanUrl) {
+    for (const codec of Object.keys(media.stream)) {
+      const arr = media.stream[codec];
+      if (!Array.isArray(arr)) continue;
+      for (const st of arr) {
+        if (!isObj(st)) continue;
+        if (st.masterUrl && st.masterUrl !== cleanUrl) { st.masterUrl = cleanUrl; stat.live++; }
+        if (st.master_url && st.master_url !== cleanUrl) { st.master_url = cleanUrl; stat.live++; }
+      }
+    }
+  }
   const out = [];
   for (const codec of Object.keys(media.stream)) {
     const arr = media.stream[codec];
@@ -276,6 +307,11 @@ export default async function (ctx) {
       report({ type: "cookie", url: hp, cookie: ck.slice(0, 900) });
     }
   } catch (e) {}
+
+  if (!seen.has("in:" + hp) && seen.size < 220) {
+    seen.add("in:" + hp);
+    report({ type: "in", v: VERSION, url: hp });
+  }
 
   const ct = (ctx.response.headers && (ctx.response.headers["content-type"] || ctx.response.headers["Content-Type"])) || "";
   if (!/json|text/i.test(ct)) return;

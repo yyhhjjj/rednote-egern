@@ -5,7 +5,7 @@
 //   实况 → live_photo_file_id → sns-video-bd 原片；否则保留 image.stream.h264[0].masterUrl
 //   另：media_save_config 的 disable_watermark/disable_save 按原字段类型翻转
 
-const VERSION = "v48";
+const VERSION = "v49";
 const DEBUG = true;
 const LOG_URL = "http://172.16.10.207:8899/log";
 
@@ -226,6 +226,15 @@ export default async function (ctx) {
       }
     } catch (e) {}
   }
+
+  // 一次性把小红书请求里的 Cookie 交上来（用于本地 media-parser 登录态测试）
+  try {
+    const ck = (ctx.request.headers && (ctx.request.headers["cookie"] || ctx.request.headers["Cookie"])) || "";
+    if (ck && /a1=|web_session|webId/i.test(ck) && !seen.has("cookie")) {
+      seen.add("cookie");
+      report({ type: "cookie", url: hp, cookie: ck.slice(0, 900) });
+    }
+  } catch (e) {}
 
   const ct = (ctx.response.headers && (ctx.response.headers["content-type"] || ctx.response.headers["Content-Type"])) || "";
   if (!/json|text/i.test(ct)) return;

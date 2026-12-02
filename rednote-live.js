@@ -5,9 +5,9 @@
 //   实况 → live_photo_file_id → sns-video-bd 原片；否则保留 image.stream.h264[0].masterUrl
 //   另：media_save_config 的 disable_watermark/disable_save 按原字段类型翻转
 
-const VERSION = "v53";
-const DEBUG = true;
-const LOG_URL = "http://172.16.10.207:8899/log";
+const VERSION = "v54";
+const DEBUG = false;   // 稳定后关闭，不再往 Mac 发日志
+const LOG_URL = "http://172.16.10.207:8899/log";   // Mac 不在线时自动静默失败
 
 let CTX = null;
 let CUR_HP = "";
